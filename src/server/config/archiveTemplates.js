@@ -4,7 +4,7 @@
  * - 招标项目叠加发改委《招标人主体责任履行指引》第三十四条、
  *   交通运输部《公路工程建设项目资格预审文件和招标文件公平竞争合规指引》相关目录
  */
-const TEMPLATE_VERSION = '2026.11-1';
+const TEMPLATE_VERSION = '2026.12-1';
 const EMPTY_FOLDER_SUFFIX = '（空）';
 
 function item(key, name, order, options = {}) {
@@ -15,7 +15,9 @@ function item(key, name, order, options = {}) {
     docTypes: options.docTypes || [],
     keywords: options.keywords || [],
     fallback: !!options.fallback,
-    createIfFiles: !!options.createIfFiles
+    createIfFiles: !!options.createIfFiles,
+    /** 必传材料：提交审核/归档前校验该目录是否有文件（确实没有的可传说明文件兜底） */
+    required: !!options.required
   };
 }
 
@@ -158,9 +160,10 @@ const TEMPLATE_DEFS = {
         docTypes: ['handover_list'],
         keywords: ['交接清单', '交接资料', '移交清单']
       }),
-      item('start_approval', '招标启动条件的批复文件', 400, {
+      item('start_approval', '批复（工可/初步设计/施工图审批）', 400, {
         docTypes: ['approval'],
-        keywords: ['批复', '启动条件', '工可批复', '初设批复']
+        keywords: ['批复', '启动条件', '工可批复', '初设批复', '施工图审批', '说明'],
+        required: true
       }),
       item('archive_stats', '公司项目资料归档统计表', 430, {
         keywords: ['归档统计表', '资料归档统计']
@@ -253,24 +256,70 @@ const TEMPLATE_DEFS = {
   ppp_consult: {
     code: 'ppp_consult',
     label: 'PPP 咨询',
+    // 《业务档案归档管理办法》（2026-4修订）第五条「PPP咨询业务归档内容」，顺序与条文一致
     items: [
-      item('comparison_doc', '咨询比选文件', 50, { keywords: ['比选文件', '咨询比选'] }),
-      item('comparison_application', '比选申请文件', 60, { keywords: ['比选申请'] }),
-      item('comparison_notice', '比选公告', 55, { keywords: ['比选公告'] }),
-      item('win_public', '中标公示', 280, { docTypes: ['win_public'], keywords: ['中标公示', '中标结果'] }),
-      item('win_notice', '中标通知书', 310, { docTypes: ['win_notice'], keywords: ['中标通知书'] }),
-      item('contract', '委托咨询合同', 40, { docTypes: ['contract'], keywords: ['咨询合同', '委托合同'] }),
-      item('early_work', '前期工作及批复', 110, { docTypes: ['approval'], keywords: ['前期工作', '工可', '批复'] }),
-      item('process_docs', '过程文件', 200, { keywords: ['过程文件', '咨询报告', '汇报文件'] }),
-      item('report_record', '咨询报告编写记录表', 120, { keywords: ['咨询报告编写', '编写记录'] }),
-      item('report', '咨询报告', 130, { keywords: ['咨询报告', '特许经营方案', '绩效评价'] }),
-      item('financial_model', '财务测算模型', 210, { keywords: ['财务测算', '测算模型'] }),
-      item('evaluation', '咨询服务履约评价表', 380, { docTypes: ['evaluation'], keywords: ['履约评价', '评价表'] }),
-      item('report_approval', '咨询成果批复', 300, { keywords: ['咨询成果批复', '成果批复'] }),
-      item('ndrc_registration', '发改委入库信息', 320, { keywords: ['发改委入库', '入库信息', '在线审批监管平台'] }),
-      item('handover', '与业主交接资料清单', 390, { docTypes: ['handover_list'], keywords: ['交接清单', '移交清单'] }),
-      item('authorization', '实施机构、政府出资人代表授权文件', 400, { keywords: ['授权文件', '实施机构', '出资人代表'] }),
-      item('archive_stats', '公司项目资料归档统计表', 430, { keywords: ['归档统计表'] })
+      item('comparison_doc', '咨询比选文件', 10, {
+        docTypes: ['consult_comparison_doc'],
+        keywords: ['比选文件', '咨询比选']
+      }),
+      item('comparison_application', '比选申请文件', 20, {
+        docTypes: ['consult_comparison_apply'],
+        keywords: ['比选申请']
+      }),
+      item('comparison_notice', '比选公告', 30, {
+        docTypes: ['consult_comparison_notice'],
+        keywords: ['比选公告']
+      }),
+      item('win_public', '中标公示', 40, { docTypes: ['win_public'], keywords: ['中标公示', '中标结果'] }),
+      item('win_notice', '中标通知书', 50, { docTypes: ['win_notice'], keywords: ['中标通知书'] }),
+      item('contract', '委托咨询合同', 60, {
+        docTypes: ['consult_contract'],
+        keywords: ['咨询合同', '委托合同']
+      }),
+      item('early_work', '前期工作及批复', 70, {
+        docTypes: ['consult_early_work'],
+        keywords: ['前期工作', '工可', '批复']
+      }),
+      item('process_docs', '过程文件', 80, {
+        docTypes: ['consult_process'],
+        keywords: ['过程文件', '咨询报告', '汇报文件']
+      }),
+      item('report_record', '咨询报告编写记录表', 90, {
+        docTypes: ['consult_report_record'],
+        keywords: ['咨询报告编写', '编写记录']
+      }),
+      item('report', '咨询报告', 100, {
+        docTypes: ['consult_report'],
+        keywords: ['咨询报告', '特许经营方案', '绩效评价']
+      }),
+      item('financial_model', '财务测算模型', 110, {
+        docTypes: ['consult_financial_model'],
+        keywords: ['财务测算', '测算模型']
+      }),
+      item('evaluation', '咨询服务履约评价表', 120, {
+        docTypes: ['evaluation'],
+        keywords: ['履约评价', '评价表']
+      }),
+      item('report_approval', '咨询成果批复', 130, {
+        docTypes: ['consult_report_approval'],
+        keywords: ['咨询成果批复', '成果批复']
+      }),
+      item('ndrc_registration', '发改委入库信息', 140, {
+        docTypes: ['consult_ndrc_registration'],
+        keywords: ['发改委入库', '入库信息', '在线审批监管平台']
+      }),
+      item('handover', '与业主交接资料清单', 150, {
+        docTypes: ['handover_list'],
+        keywords: ['交接清单', '移交清单']
+      }),
+      item('authorization', '实施机构、政府出资人代表授权文件', 160, {
+        docTypes: ['consult_authorization'],
+        keywords: ['授权文件', '实施机构', '出资人代表']
+      }),
+      item('archive_stats', '公司项目资料归档统计表', 170, {
+        docTypes: ['consult_archive_stats'],
+        keywords: ['归档统计表']
+      })
     ]
   },
 

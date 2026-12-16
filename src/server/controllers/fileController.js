@@ -8,8 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const dao = require('../database/dao');
 const localStorage = require('../services/localStorage');
-const nasService = require('../services/nas');
-const nasPaths = require('../utils/nasPaths');
+const storagePaths = require('../utils/storagePaths');
 const fileTypes = require('../utils/fileTypes');
 const logger = require('../utils/logger');
 const projectExtractLog = require('../utils/projectExtractLog');
@@ -74,6 +73,23 @@ function cleanupTempByFile(file) {
   }
 }
 
+/**
+ * 仅当没有其它记录共用该路径时，才删除物理文件
+ * @param {{ local_path?: string|null, id: string }} file
+ */
+async function cleanupStoredFilesIfUnshared(file) {
+  const shared = dao.getFilesSharingStoragePath({ localPath: file.local_path }, file.id);
+  if (shared.length > 0) {
+    const names = shared.map((f) => f.file_name).join('、');
+    logger.warn('文件', `存储路径被多条记录共用（${names}），跳过物理删除`, {
+      fileId: file.id,
+      localPath: file.local_path
+    });
+    return;
+  }
+  localStorage.tryDeleteByRel(file.local_path);
+}
+
 /** 根据扩展名推断 Content-Type（供浏览器内联打开） */
 function guessMimeType(fileName) {
   return fileTypes.guessMimeType(fileName);
@@ -116,19 +132,6 @@ function sendLocalFileInline(res, absPath, fileName) {
 }
 
 /**
- * 尽量删除 NAS 远程文件；失败只记日志，不阻断主流程
- * @param {string|null} nasPath
- */
-async function tryDeleteNas(nasPath) {
-  if (!nasPath) return;
-  try {
-    await nasService.deleteRemoteFile(nasPath);
-  } catch (error) {
-    logger.warn('文件', `删除 NAS 文件失败（继续）: ${nasPath}`, error);
-  }
-}
-
-/**
  * 写入临时文件并创建/覆盖记录后入队
  * @returns {Promise<{ file: object, overwritten: boolean }>}
  */
@@ -149,8 +152,7 @@ async function saveAndEnqueue({
 
   if (existing) {
     cleanupTempByFile(existing);
-    localStorage.tryDeleteByRel(existing.local_path);
-    await tryDeleteNas(existing.nas_path);
+    await cleanupStoredFilesIfUnshared(existing);
 
     const fileId = existing.id;
     fs.writeFileSync(path.join(TEMP_DIR, `${fileId}${ext}`), fileBuffer);
@@ -161,7 +163,6 @@ async function saveAndEnqueue({
       md_content: null,
       extracted_data: null,
       mineru_output_dir: null,
-      nas_path: null,
       local_path: null,
       error_msg: null,
       status: 'pending',
@@ -185,7 +186,6 @@ async function saveAndEnqueue({
     docType,
     fileName,
     mdContent: null,
-    nasPath: null,
     localPath: null,
     segmentNo: segNo,
     contentHash,
@@ -445,7 +445,7 @@ module.exports = {
       const ext = (path.extname(file.file_name) || '.bin').toLowerCase();
       const tempPath = path.join(TEMP_DIR, `${file.id}${ext}`);
       if (!fs.existsSync(tempPath)) {
-        const stagingAbs = nasPaths.resolveLocalAbs(file.local_path);
+        const stagingAbs = storagePaths.resolveLocalAbs(file.local_path);
         if (stagingAbs && fs.existsSync(stagingAbs)) {
           if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR, { recursive: true });
           fs.copyFileSync(stagingAbs, tempPath);
@@ -468,7 +468,7 @@ module.exports = {
 
   /**
    * GET /api/files/:id/view
-   * 鉴权后：本地 sendFile（Range）；否则读 NAS 整包返回
+   * 鉴权后：本地 sendFile（Range）
    */
   async view(req, res) {
     try {
@@ -476,23 +476,12 @@ module.exports = {
       if (!existing) return res.status(404).json({ error: '文件不存在' });
       if (!requireAccessibleProjectByFile(req, res, existing)) return;
 
-      if (!nasPaths.hasStoredFile(existing)) {
+      const localAbs = storagePaths.resolveLocalAbs(existing.local_path);
+      if (!localAbs) {
         return res.status(404).json({ error: '文件尚未上传至存储，暂无法查看' });
       }
 
-      const fileName = existing.file_name || 'file';
-      const localAbs = nasPaths.resolveLocalAbs(existing.local_path);
-      if (localAbs) {
-        sendLocalFileInline(res, localAbs, fileName);
-        return;
-      }
-
-      const buffer = await localStorage.readStoredFile(existing);
-      res.setHeader('Content-Type', guessMimeType(fileName));
-      res.setHeader('Content-Disposition', inlineContentDisposition(fileName));
-      res.setHeader('Cache-Control', 'private, no-store');
-      res.setHeader('Content-Length', buffer.length);
-      res.send(buffer);
+      sendLocalFileInline(res, localAbs, existing.file_name || 'file');
     } catch (error) {
       console.error('[查看文件] 失败:', error.message);
       if (!res.headersSent) {
@@ -616,7 +605,7 @@ module.exports = {
 
   /**
    * DELETE /api/files/:id
-   * 删除 DB 记录、处理临时文件、本地存储，并尽力删除 NAS
+   * 删除 DB 记录、处理临时文件、本地存储
    */
   async delete(req, res) {
     try {
@@ -627,8 +616,7 @@ module.exports = {
       if (respondIfProjectLocked(res, project)) return;
 
       cleanupTempByFile(existing);
-      localStorage.tryDeleteByRel(existing.local_path);
-      await tryDeleteNas(existing.nas_path);
+      await cleanupStoredFilesIfUnshared(existing);
 
       dao.deleteFile(req.params.id);
       touchUpdaterFromReq(existing.project_id, req.user);

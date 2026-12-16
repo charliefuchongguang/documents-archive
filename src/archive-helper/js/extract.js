@@ -321,6 +321,115 @@ window.Extract = {
 {"projectName":"...","costServiceContent":"...","clientUnit":"..."}
 
 文档内容：
+{{content}}`,
+
+    /**
+     * PPP咨询报告（实施方案/物有所值评价/财政承受能力论证/绩效评价等）— 新增
+     */
+    consult_report: `你是专业的PPP咨询项目信息提取助手。请从以下咨询报告（PPP项目实施方案、物有所值评价报告、财政承受能力论证报告、绩效评价报告、中期评估报告等）的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
+
+需要提取的字段：
+- projectName: 咨询项目名称（取报告封面/扉页的项目全称，去掉「××报告」「××方案」等报告类型后缀）
+- province: 项目所在省份（不要带"省"字）
+- industry: 行业，必须从以下选项中严格选择：["公路","水运","航空","铁路","市政","建筑房地产","电力","化工医药","机械电子","能源工业","冶金矿产","农林水利","轻纺食品","环保","旅游","其它"]。交通基础设施沿线交旅设施/汽车营地/旅游码头/服务区等配套PPP项目归入"公路"，公路/桥梁/隧道工程归入"公路"
+- totalInvestment: 项目总投资（万元），优先取 PPP 模式调整后的「项目总投资」「调整后总投资」；未找到返回 null；禁止用财政支出责任、资本金、合同金额替代
+- mileage: 里程（如包含起讫桩号请一并保留）；文档未涉及公路里程时返回 null
+- roadLevel: 道路等级，必须从以下选项中严格选择：["高速公路","一级路","二级路"]；文档未涉及公路等级时返回 null
+- tenderUnit: 实施机构（政府方/招标人/采购人）名称
+- projectOverview: 项目概况（长文本，从报告"项目基本情况/项目概况"章节提取并保留原文要点：子项目构成及建设内容与规模、PPP运作方式、合作期限（建设期/运营期）、回报机制、投资规模与资金构成、实施机构、财政支出责任等）
+- consultServiceContent: 咨询内容/咨询服务类型（根据报告内容或文首标题判断，如「PPP项目实施方案」「物有所值评价」「财政承受能力论证」「绩效评价」「中期评估」等，多项用顿号分隔）
+- deliverableDate: 成果文件日期（报告封面/扉页落款日期或编制日期），返回 YYYY-MM-DD 格式；仅有年月时返回 YYYY-MM；未找到返回 null
+
+规则：
+1. 如果某个字段在文档中未找到，返回 null
+2. 日期统一返回 YYYY-MM-DD（仅有年月可返回 YYYY-MM），金额统一返回纯数字（万元），不要带单位
+3. 枚举字段必须严格从给定选项中选择，不要自创
+4. projectOverview 必须保留报告原文关键数据，不得编造
+5. 只返回 JSON，不要任何解释文字
+
+请只返回 JSON，格式如下：
+{"projectName":"...","province":"...","industry":"...","totalInvestment":null,"mileage":null,"roadLevel":null,"tenderUnit":"...","projectOverview":"...","consultServiceContent":"...","deliverableDate":null}
+
+文档内容：
+{{content}}`,
+
+    /**
+     * 委托咨询合同（PPP咨询） — 独立 prompt（识别并排除对内/分包合同）
+     */
+    consult_contract: `你是专业的咨询服务合同信息提取助手。请从以下委托咨询合同的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
+
+需要提取的字段：
+- isInternal: 是否为内部/对内合同（布尔值）。若合同标题、文件名或正文表明为「对内」「内部」「分包」「协作」合同，或甲方为我方公司（北京中交建设工程咨询有限公司）及其关联公司、乙方为另一家关联公司，则返回 true；对外委托咨询合同（甲方为业主/实施机构/采购人）返回 false
+- contractName: 合同名称（合同封面全称）
+- clientUnit: 委托单位，即合同甲方（业主/实施机构/采购人）。若甲方为咨询公司/我方公司，则返回 null
+- contractAmount: 合同金额（咨询服务费/合同价款/咨询费合计），返回纯数字（万元）；文档单位为「元」时除以10000；未找到返回 null
+- entrustDate: 合同签订日期（取落款日期中最晚的签订日期），返回 YYYY-MM-DD 格式
+- projectName: 合同对应的项目名称
+- projectManager: 合同载明的项目负责人姓名；未载明返回 null
+- techManager: 合同载明的技术负责人姓名；未载明返回 null
+- otherMembers: 合同载明的其他参与人员姓名（多人用顿号、逗号分隔）；未载明返回 null
+- consultServiceContent: 咨询内容/委托服务范围（根据合同"服务范围/委托内容/咨询内容"条款归纳，如「PPP项目一案二评（实施方案、物有所值评价、财政承受能力论证）」等）
+
+规则：
+1. 如果 isInternal 为 true，其余字段仍尽量按原文提取，但 clientUnit/contractName/contractAmount/entrustDate/projectManager/techManager/otherMembers 如属于内部委托关系则返回 null
+2. 如果某个字段在文档中未找到，返回 null
+3. 日期统一返回 YYYY-MM-DD 格式，金额统一返回纯数字（万元），不要带单位
+4. 人员姓名只填姓名，不要附加职务说明
+5. 只返回 JSON，不要任何解释文字
+
+请只返回 JSON，格式如下：
+{"isInternal":false,"contractName":"...","clientUnit":"...","contractAmount":null,"entrustDate":null,"projectName":"...","projectManager":null,"techManager":null,"otherMembers":null,"consultServiceContent":"..."}
+
+文档内容：
+{{content}}`,
+
+    /**
+     * 咨询报告编写记录表 — 补充成果日期与人员（可能为扫描件 OCR 文本）
+     */
+    consult_report_record: `你是专业的咨询项目档案信息提取助手。请从以下咨询报告编写记录表（可能为扫描件 OCR 文本）的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
+
+需要提取的字段：
+- projectName: 项目名称
+- deliverableDate: 成果文件日期/编写完成日期（取记录表中明确的编写完成日期、审核日期或落款日期），返回 YYYY-MM-DD 格式
+- projectManager: 项目负责人姓名（如审定人/项目负责人）
+- techManager: 技术负责人姓名（如审核人/技术负责人）
+- otherMembers: 其他参与人员姓名（如编写人/校核人等，排除项目负责人和技术负责人；多人用顿号、逗号分隔）
+
+规则：
+1. 如果某个字段在文档中未找到，返回 null
+2. 日期统一返回 YYYY-MM-DD 格式
+3. 只返回 JSON，不要任何解释文字
+
+请只返回 JSON，格式如下：
+{"projectName":"...","deliverableDate":null,"projectManager":null,"techManager":null,"otherMembers":null}
+
+文档内容：
+{{content}}`,
+
+    /**
+     * 前期工作及批复（工可报告/立项批复） — 兜底补充总投资/里程/概况
+     */
+    consult_early_work: `你是专业的工程咨询项目前期资料信息提取助手。请从以下前期工作文件（工程可行性研究报告、项目立项/批复文件等）的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
+
+需要提取的字段：
+- projectName: 项目名称（若文档为子项目报告，取文档标题中的项目名称）
+- province: 项目所在省份（不要带"省"字）
+- industry: 行业，必须从以下选项中严格选择：["公路","水运","航空","铁路","市政","建筑房地产","电力","化工医药","机械电子","能源工业","冶金矿产","农林水利","轻纺食品","环保","旅游","其它"]。交通基础设施沿线交旅设施/汽车营地/旅游码头/服务区等配套项目归入"公路"
+- totalInvestment: 项目总投资/估算总投资（万元），返回纯数字，未找到返回 null
+- mileage: 里程（如包含起讫桩号请一并保留），未找到返回 null
+- roadLevel: 道路等级，必须从以下选项中严格选择：["高速公路","一级路","二级路"]；未找到返回 null
+- projectOverview: 项目概况/建设内容与规模（保留原文要点）
+
+规则：
+1. 如果某个字段在文档中未找到，返回 null
+2. 金额统一返回纯数字（万元），不要带单位
+3. 枚举字段必须严格从给定选项中选择，不要自创
+4. 只返回 JSON，不要任何解释文字
+
+请只返回 JSON，格式如下：
+{"projectName":"...","province":"...","industry":"...","totalInvestment":null,"mileage":null,"roadLevel":null,"projectOverview":"..."}
+
+文档内容：
 {{content}}`
 
   },
@@ -340,14 +449,23 @@ window.Extract = {
     cost_raw_material: ['projectName', 'industry', 'costServiceContent', 'costAmount', 'mileage', 'roadLevel', 'projectOverview'],
     cost_process: ['projectName', 'industry', 'costServiceContent', 'clientUnit', 'projectManager', 'techManager', 'otherMembers'],
     cost_evaluation: ['projectName', 'costServiceContent', 'clientUnit', 'projectManager', 'techManager', 'otherMembers'],
-    cost_return_visit: ['projectName', 'costServiceContent', 'clientUnit']
+    cost_return_visit: ['projectName', 'costServiceContent', 'clientUnit'],
+    // PPP咨询类
+    consult_report: ['projectName', 'province', 'industry', 'totalInvestment', 'mileage', 'roadLevel', 'tenderUnit', 'projectOverview', 'consultServiceContent', 'deliverableDate'],
+    consult_contract: ['contractName', 'clientUnit', 'contractAmount', 'entrustDate', 'projectName', 'projectManager', 'techManager', 'otherMembers', 'consultServiceContent'],
+    consult_report_record: ['projectName', 'deliverableDate', 'projectManager', 'techManager', 'otherMembers'],
+    consult_early_work: ['projectName', 'province', 'industry', 'totalInvestment', 'mileage', 'roadLevel', 'projectOverview']
   },
 
   /** 字段合并优先级（数字越小优先级越高） */
   SOURCE_PRIORITY: {
     tender_doc: 1,
+    consult_comparison_doc: 1,
+    consult_report: 1,
     win_notice: 2,
     contract: 3,
+    consult_contract: 3,
+    consult_report_record: 4,
     cost_contract: 1,
     cost_result: 2,
     cost_raw_material: 3,
@@ -356,7 +474,8 @@ window.Extract = {
     cost_return_visit: 6,
     tender_notice: 4,
     win_public: 5,
-    evaluation: 6
+    evaluation: 6,
+    consult_early_work: 7
   },
 
   /** 标段级字段（与复核页保持一致） */
@@ -370,24 +489,55 @@ window.Extract = {
    * 履约评价中的招标人/联系人优先于招标文件
    */
   FIELD_SOURCE_PRIORITY: {
-    tenderUnit: { evaluation: 1, tender_doc: 2, win_notice: 3, contract: 4, tender_notice: 5, win_public: 6 },
-    contactInfo: { evaluation: 1, tender_doc: 2, win_notice: 3, contract: 4, tender_notice: 5, win_public: 6 },
+    tenderUnit: { evaluation: 1, consult_report: 2, tender_doc: 2, consult_comparison_doc: 2, win_notice: 3, contract: 4, consult_contract: 4, tender_notice: 5, win_public: 6 },
+    contactInfo: { evaluation: 1, tender_doc: 2, consult_comparison_doc: 2, win_notice: 3, contract: 4, tender_notice: 5, win_public: 6 },
     evalDate: { evaluation: 1 },
     // 造价咨询：合同负责合同类字段，成果文件负责造价/概况类字段
-    projectName: { cost_contract: 1, cost_result: 2, cost_return_visit: 3, cost_process: 4, cost_evaluation: 5 },
-    industry: { cost_result: 1, cost_raw_material: 2, cost_contract: 3, cost_process: 4 },
+    projectName: {
+      consult_report: 1, consult_comparison_doc: 2, consult_contract: 3, consult_report_record: 4,
+      cost_contract: 1, cost_result: 2, cost_return_visit: 3, cost_process: 4, cost_evaluation: 5
+    },
+    province: { consult_report: 1, consult_comparison_doc: 2, consult_early_work: 3 },
+    industry: {
+      consult_report: 1, consult_comparison_doc: 2, consult_early_work: 3,
+      cost_result: 1, cost_raw_material: 2, cost_contract: 3, cost_process: 4
+    },
     costServiceContent: { cost_contract: 1, cost_process: 2, cost_return_visit: 3, cost_result: 4, cost_evaluation: 5 },
+    consultServiceContent: { consult_report: 1, consult_contract: 2, consult_comparison_doc: 3 },
     costAmount: { cost_result: 1, cost_raw_material: 2 },
-    mileage: { cost_result: 1, cost_raw_material: 2, cost_contract: 3 },
-    roadLevel: { cost_result: 1, cost_raw_material: 2, cost_contract: 3 },
-    projectOverview: { cost_result: 1, cost_raw_material: 2, cost_contract: 3 },
-    contractName: { cost_contract: 1 },
-    contractAmount: { cost_contract: 1 },
-    clientUnit: { cost_contract: 1, cost_process: 2, cost_evaluation: 3, cost_return_visit: 4 },
-    entrustDate: { cost_contract: 1 },
-    projectManager: { cost_contract: 1, cost_process: 2, cost_evaluation: 3 },
-    techManager: { cost_contract: 1, cost_process: 2, cost_evaluation: 3 },
-    otherMembers: { cost_contract: 1, cost_process: 2, cost_evaluation: 3 }
+    totalInvestment: { consult_report: 1, consult_early_work: 2, consult_comparison_doc: 3, tender_doc: 1 },
+    mileage: {
+      consult_report: 1, consult_comparison_doc: 2, consult_early_work: 3,
+      cost_result: 1, cost_raw_material: 2, cost_contract: 3
+    },
+    roadLevel: {
+      consult_report: 1, consult_comparison_doc: 2, consult_early_work: 3,
+      cost_result: 1, cost_raw_material: 2, cost_contract: 3
+    },
+    projectOverview: {
+      consult_report: 1, consult_comparison_doc: 2, consult_early_work: 3,
+      cost_result: 1, cost_raw_material: 2, cost_contract: 3
+    },
+    deliverableDate: { consult_report_record: 1, consult_report: 2 },
+    contractName: { consult_contract: 1, cost_contract: 1 },
+    contractAmount: { consult_contract: 1, cost_contract: 1 },
+    clientUnit: {
+      consult_contract: 1, evaluation: 2,
+      cost_contract: 1, cost_process: 2, cost_evaluation: 3, cost_return_visit: 4
+    },
+    entrustDate: { consult_contract: 1, cost_contract: 1 },
+    projectManager: {
+      consult_contract: 1, consult_report_record: 2, evaluation: 3,
+      cost_contract: 1, cost_process: 2, cost_evaluation: 3
+    },
+    techManager: {
+      consult_contract: 1, consult_report_record: 2, evaluation: 3,
+      cost_contract: 1, cost_process: 2, cost_evaluation: 3
+    },
+    otherMembers: {
+      consult_contract: 1, consult_report_record: 2, evaluation: 3,
+      cost_contract: 1, cost_process: 2, cost_evaluation: 3
+    }
   },
 
   /**
@@ -400,6 +550,24 @@ window.Extract = {
     const map = this.FIELD_SOURCE_PRIORITY[fieldKey];
     if (map && map[docType] !== undefined) return map[docType];
     return this.SOURCE_PRIORITY[docType] || 99;
+  },
+
+  /**
+   * 是否应忽略的咨询合同：对内/内部/分包合同
+   * @param {{docType?: string, filename?: string, extracted?: Object|string}} file
+   * @returns {boolean}
+   */
+  _isInternalConsultContract(file) {
+    if (!file) return false;
+    const docType = file.docType || file.doc_type;
+    if (docType !== 'consult_contract') return false;
+    const name = String(file.filename || file.file_name || '');
+    if (/对内|内部|分包|协作合同/.test(name)) return true;
+    let data = file.extracted;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch { data = null; }
+    }
+    return !!(data && data.isInternal === true);
   },
 
   // ==================== 核心方法 ====================
@@ -490,7 +658,9 @@ window.Extract = {
 
     // 1. 从 DB 获取项目所有已成功提取的文件
     const allFiles = await window.DB.getProjectFiles(projectId);
-    const extractedFiles = allFiles.filter(f => f.status === 'success' && f.extracted);
+    const extractedFiles = allFiles.filter(f =>
+      f.status === 'success' && f.extracted && !this._isInternalConsultContract(f)
+    );
 
     if (extractedFiles.length === 0) {
       // 没有可提取文件时，回显已保存的草稿/归档数据（自动保存后刷新依赖此逻辑）
@@ -873,3 +1043,10 @@ window.Extract = {
   }
 
 };
+
+// PPP咨询：咨询比选文件与招标文件字段口径一致，复用「招标文件」提取模板
+if (window.Extract && window.Extract.PROMPTS && window.Extract.PROMPTS.tender_doc) {
+  window.Extract.PROMPTS.consult_comparison_doc = window.Extract.PROMPTS.tender_doc;
+  window.Extract.DOC_TYPE_FIELDS.consult_comparison_doc = [...window.Extract.DOC_TYPE_FIELDS.tender_doc];
+  window.Extract.SOURCE_PRIORITY.consult_comparison_doc = window.Extract.SOURCE_PRIORITY.tender_doc;
+}

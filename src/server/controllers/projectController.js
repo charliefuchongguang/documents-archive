@@ -17,7 +17,7 @@ const {
   touchUpdaterFromReq
 } = require('../utils/projectAuth');
 const { respondIfProjectLocked, STATUS } = require('../utils/projectStatus');
-const nasArchive = require('../services/nasArchive');
+const archiveStorage = require('../services/archiveStorage');
 const archiveTemplates = require('../config/archiveTemplates');
 const archiveDao = require('../database/archiveDao');
 
@@ -154,7 +154,6 @@ function listProjects(req, res) {
       amountMax: req.query.amountMax,
       mileageMin: req.query.mileageMin,
       mileageMax: req.query.mileageMax,
-      masterProjectId: String(req.query.masterProjectId || '').trim(),
       years: parseListQuery(req, 'year'),
       ownerNames: parseListQuery(req, 'owner')
     };
@@ -166,7 +165,6 @@ function listProjects(req, res) {
       departmentId
     });
     const categoryCounts = dao.getProjectCategoryCounts({ isPrivileged, userId, departmentId });
-    const unassignedCount = dao.countUnassignedProjects({ isPrivileged, userId, departmentId });
 
     // 部门骨架：privileged 全部部门；普通用户仅本部门
     let departments = [];
@@ -190,7 +188,7 @@ function listProjects(req, res) {
       }
     }
 
-    res.json({ ...result, departments, stats, categoryCounts, unassignedCount });
+    res.json({ ...result, departments, stats, categoryCounts });
   } catch (error) {
     console.error('[项目列表] 查询失败:', error.message);
     res.status(500).json({ error: error.message });
@@ -273,10 +271,12 @@ function createProject(req, res) {
     const name = String(req.body.name || '').trim();
     const region = String(req.body.region || '').trim();
     const procurementType = String(req.body.procurementType || req.body.procurement_type || 'G').trim().toUpperCase();
-    const masterProjectId = String(req.body.masterProjectId || req.body.master_project_id || '').trim();
     const requestedProjectNo = String(
       req.body.projectNo !== undefined ? req.body.projectNo : (req.body.project_no || '')
     ).trim();
+    const isLegacy = req.body.isLegacy === true || req.body.isLegacy === 1 ||
+      req.body.isLegacy === '1' || req.body.isLegacy === 'true' ||
+      req.body.is_legacy === 1 || req.body.is_legacy === '1';
     const { categoryId, categoryCode } = req.body;
 
     if (!name) return res.status(400).json({ error: '项目名称不能为空' });
@@ -295,18 +295,25 @@ function createProject(req, res) {
       return res.status(400).json({ error: resolved.error });
     }
 
-    let masterProject = null;
-    if (masterProjectId) {
-      const masterProjectDao = require('../database/masterProjectDao');
-      masterProject = masterProjectDao.getMasterProjectBrief(masterProjectId);
-      if (!masterProject) {
-        return res.status(400).json({ error: '所属工程项目不存在' });
-      }
-    }
-
     let projectNo = '';
     if (resolved.category.code === 'cost') {
       // 造价项目暂不自动生成 ZCC 编号，试运行期手填/后续补填
+      projectNo = requestedProjectNo;
+      if (projectNo) {
+        const dup = dao.findProjectByProjectNo(projectNo);
+        if (dup) {
+          return res.status(409).json({ error: `项目编号已存在：${dup.name || projectNo}` });
+        }
+        const archiveDup = archiveDao.findProjectNoConflict(projectNo);
+        if (archiveDup) {
+          return res.status(409).json({ error: `项目编号已存在：${archiveDup.project_name || projectNo}` });
+        }
+        if (projectNo.length > 60) {
+          return res.status(400).json({ error: '项目编号不能超过 60 个字符' });
+        }
+      }
+    } else if (isLegacy) {
+      // 历史项目：不发号，编号从文档摘录后在复核页手填/修改
       projectNo = requestedProjectNo;
       if (projectNo) {
         const dup = dao.findProjectByProjectNo(projectNo);
@@ -338,8 +345,7 @@ function createProject(req, res) {
       procurementType,
       region,
       projectNo,
-      masterProjectId: masterProject ? masterProject.id : null,
-      ownerNameSnapshot: masterProject ? masterProject.ownerName : ''
+      isLegacy
     });
     res.status(201).json(project);
   } catch (error) {
@@ -637,22 +643,19 @@ function updateSegments(req, res) {
     }
 
     const oldSegments = dao.getProjectSegments(id);
+    let removal = null;
     if (segments.length < oldSegments.length) {
       const provided = Number(req.body.removedIndex);
       const removedIndex = Number.isInteger(provided) && provided >= 0
         ? provided
         : inferRemovedSegmentIndex(oldSegments, segments);
-      const affectedCount = dao.countFilesFromSegment(id, removedIndex + 1);
-      if (affectedCount > 0) {
-        return res.status(409).json({
-          error: `该标段或其后续标段下已有 ${affectedCount} 个文件，删除会导致标段错位，请先调整或删除相关文件`
-        });
-      }
+      // 删除标段：级联重编号（文件段号前移、复核表单按下标裁剪），不再拦截
+      removal = dao.applySegmentRemoval(id, removedIndex);
     }
 
     dao.updateProjectSegments(id, segments);
     touchUpdaterFromReq(id, req.user);
-    res.json({ success: true });
+    res.json({ success: true, removal });
   } catch (error) {
     console.error('[更新标段] 失败:', error.message);
     res.status(500).json({ error: error.message });
@@ -802,7 +805,7 @@ function reassignOwnership(req, res) {
 }
 
 /**
- * 删除项目（未归档项目；清理本地暂存及历史 NAS 暂存）
+ * 删除项目（未归档项目；清理本地暂存与归档文件）
  * DELETE /api/projects/:id
  */
 async function deleteProject(req, res) {
@@ -820,7 +823,7 @@ async function deleteProject(req, res) {
       return res.status(409).json({ error: '待审核项目无法删除，请先驳回审核' });
     }
 
-    await nasArchive.cleanupProjectStoredFiles(project.id);
+    await archiveStorage.cleanupProjectStoredFiles(project.id);
     dao.deleteProject(project.id);
 
     res.json({ success: true, message: '项目已删除' });
@@ -831,32 +834,61 @@ async function deleteProject(req, res) {
 }
 
 /**
- * 修改归档项目的工程归属
- * PATCH /api/projects/:id/master-project
- * Body: { masterProjectId: string|null, ownerNameSnapshot?: string }
+ * 项目关联的合同列表（弱关联，仅溯源参考）
+ * GET /api/projects/:id/contracts
  */
-function changeMasterProject(req, res) {
+function listProjectContracts(req, res) {
   try {
-    const userId = req.user?.userid;
-    if (!userId) return res.status(401).json({ error: '未登录' });
     const project = requireAccessibleProject(req, res, req.params.id);
     if (!project) return;
+    const linkDao = require('../database/projectContractLinkDao');
+    res.json({ items: linkDao.listByProject(project.id) });
+  } catch (error) {
+    console.error('[项目关联合同] 失败:', error.message);
+    res.status(500).json({ error: error.message });
+  }
+}
 
-    const isAdmin = userMgmtDao.isUserAdmin(userId);
-    if (!isAdmin && project.created_by !== userId) {
-      return res.status(403).json({ error: '仅创建人或管理员可修改工程归属' });
-    }
+/**
+ * 新增项目↔合同弱关联（可空可多选，不做必填校验）
+ * POST /api/projects/:id/contracts  Body: { contractId }
+ */
+function linkProjectContract(req, res) {
+  try {
+    const project = requireAccessibleProject(req, res, req.params.id);
+    if (!project) return;
+    const contractId = String(req.body?.contractId || req.body?.contract_id || '').trim();
+    if (!contractId) return res.status(400).json({ error: '缺少 contractId' });
 
-    const raw = req.body?.masterProjectId ?? req.body?.master_project_id;
-    const masterProjectId = raw === null || raw === undefined ? '' : String(raw).trim();
-    const snapshot = req.body?.ownerNameSnapshot ?? req.body?.owner_name_snapshot ?? '';
-
-    const updated = dao.updateProjectMaster(project.id, masterProjectId || null, String(snapshot || ''));
+    const linkDao = require('../database/projectContractLinkDao');
+    const result = linkDao.link(project.id, contractId, req.user);
     touchUpdaterFromReq(project.id, req.user);
-    res.json(updated);
+    res.status(result.created ? 201 : 200).json({
+      success: true,
+      items: linkDao.listByProject(project.id)
+    });
   } catch (error) {
     const status = error.status || 500;
-    if (status >= 500) console.error('[修改工程归属] 失败:', error.message);
+    if (status >= 500) console.error('[关联合同] 失败:', error.message);
+    res.status(status).json({ error: error.message });
+  }
+}
+
+/**
+ * 解除项目↔合同弱关联
+ * DELETE /api/projects/:id/contracts/:contractId
+ */
+function unlinkProjectContract(req, res) {
+  try {
+    const project = requireAccessibleProject(req, res, req.params.id);
+    if (!project) return;
+    const linkDao = require('../database/projectContractLinkDao');
+    linkDao.unlink(project.id, req.params.contractId);
+    touchUpdaterFromReq(project.id, req.user);
+    res.json({ success: true, items: linkDao.listByProject(project.id) });
+  } catch (error) {
+    const status = error.status || 500;
+    if (status >= 500) console.error('[解除关联合同] 失败:', error.message);
     res.status(status).json({ error: error.message });
   }
 }
@@ -898,7 +930,9 @@ module.exports = {
   updateProcurementType,
   updateRegion,
   reassignOwnership,
-  changeMasterProject,
+  listProjectContracts,
+  linkProjectContract,
+  unlinkProjectContract,
   deleteProject,
   rebuildSearchIndex,
 };

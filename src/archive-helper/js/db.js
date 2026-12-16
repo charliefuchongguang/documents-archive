@@ -52,12 +52,7 @@ function _mapProject(p) {
     archiveTemplate: p.archive_template || p.archiveTemplate || '',
     archiveSeqNo: p.archive_seq_no != null ? p.archive_seq_no : (p.archiveSeqNo != null ? p.archiveSeqNo : ''),
     projectNo: p.project_no || p.projectNo || '',
-    masterProjectId: p.master_project_id || p.masterProjectId || '',
-    masterProjectName: p.master_project_name || p.masterProjectName || '',
-    masterProjectNo: p.master_project_no || p.masterProjectNo || '',
-    masterProjectOwnerName: p.master_project_owner_name || p.masterProjectOwnerName || '',
-    ownerNameSnapshot: p.owner_name_snapshot || p.ownerNameSnapshot || '',
-    seqInProject: p.seq_in_project != null ? Number(p.seq_in_project) : null,
+    isLegacy: Number(p.is_legacy != null ? p.is_legacy : (p.isLegacy != null ? p.isLegacy : 0)) === 1,
     paperTotal: Number(p.paper_total != null ? p.paper_total : (p.paperTotal != null ? p.paperTotal : 0)) || 0,
     paperConfirmed: Number(p.paper_confirmed != null ? p.paper_confirmed : (p.paperConfirmed != null ? p.paperConfirmed : 0)) || 0,
   };
@@ -65,8 +60,8 @@ function _mapProject(p) {
 
 /**
  * 映射后端文件字段为前端格式
- * 后端: id, project_id, doc_type, file_name, md_content, extracted_data, status, nas_path, local_path, error_msg
- * 前端: id, projectId, docType, filename, content, extracted, status, nasPath, localPath, errorMsg
+ * 后端: id, project_id, doc_type, file_name, md_content, extracted_data, status, local_path, error_msg
+ * 前端: id, projectId, docType, filename, content, extracted, status, localPath, errorMsg
  */
 function _mapFile(f) {
   if (!f) return null;
@@ -77,7 +72,6 @@ function _mapFile(f) {
     filename: f.file_name || f.filename,
     content: f.md_content || f.content,
     extracted: f.extracted_data !== undefined ? f.extracted_data : f.extracted,
-    nasPath: f.nas_path || f.nasPath,
     localPath: f.local_path || f.localPath,
     segmentNo: f.segment_no !== undefined ? f.segment_no : (f.segmentNo || 0),
     errorMsg: (f.error_msg && f.error_msg !== 'null') ? f.error_msg : (f.errorMsg || null),
@@ -98,7 +92,7 @@ window.DB = {
    * 创建新项目
    * @param {string} name - 项目名称
    * @param {string} [categoryCode='tender'] - 业务分类 code：tender | consult | cost
-   * @param {{ region?: string, procurementType?: string, masterProjectId?: string, projectNo?: string }} [options]
+   * @param {{ region?: string, procurementType?: string, projectNo?: string, isLegacy?: boolean }} [options]
    * @returns {Promise<string>} 创建的项目ID
    */
   async createProject(name, categoryCode = 'tender', options = {}) {
@@ -107,8 +101,8 @@ window.DB = {
       categoryCode,
       region: options.region || '',
       procurementType: options.procurementType || 'G',
-      masterProjectId: options.masterProjectId || '',
-      projectNo: options.projectNo || ''
+      projectNo: options.projectNo || '',
+      isLegacy: options.isLegacy === true
     };
     const project = await Http.post('/projects', body);
     return _mapProject(project).projectId;
@@ -149,7 +143,6 @@ window.DB = {
     amountMax = '',
     mileageMin = '',
     mileageMax = '',
-    masterProjectId = '',
     years = [],
     ownerNames = []
   } = {}) {
@@ -166,7 +159,6 @@ window.DB = {
     if (amountMax !== '' && amountMax != null) params.set('amountMax', String(amountMax));
     if (mileageMin !== '' && mileageMin != null) params.set('mileageMin', String(mileageMin));
     if (mileageMax !== '' && mileageMax != null) params.set('mileageMax', String(mileageMax));
-    if (masterProjectId) params.set('masterProjectId', String(masterProjectId));
     for (const y of years) {
       if (y) params.append('year', y);
     }
@@ -220,7 +212,6 @@ window.DB = {
         cost: Number(categoryCounts.cost) || 0,
         consult: Number(categoryCounts.consult) || 0
       },
-      unassignedCount: Number(result.unassignedCount) || 0,
       total: Number(result.total) || 0,
       page: Number(result.page) || page,
       pageSize: Number(result.pageSize) || pageSize
@@ -303,18 +294,6 @@ window.DB = {
   },
 
   /**
-   * 修改归档项目的工程归属（创建人/管理员）
-   * @param {string} projectId
-   * @param {string|null} masterProjectId
-   * @param {string} [ownerNameSnapshot]
-   * @returns {Promise<Object>}
-   */
-  async changeProjectMasterProject(projectId, masterProjectId, ownerNameSnapshot = '') {
-    const result = await API.updateProjectMasterProject(projectId, masterProjectId, ownerNameSnapshot);
-    return _mapProject(result);
-  },
-
-  /**
    * 删除项目及其关联数据
    * @param {string} projectId - 项目ID
    */
@@ -353,7 +332,7 @@ window.DB = {
   },
 
   /**
-   * 上传文件（后端处理转换 / NAS；支持同分类同标段去重覆盖）
+   * 上传文件（后端处理转换；支持同分类同标段去重覆盖）
    * @param {string} projectId - 项目ID
    * @param {string} docType - 文档类型
    * @param {File} file - 文件对象
@@ -394,7 +373,6 @@ window.DB = {
     if (data.extracted !== undefined) mapped.extracted_data = data.extracted;
     if (data.errorMsg !== undefined) mapped.error_msg = data.errorMsg;
     if (data.mdContent !== undefined) mapped.md_content = data.mdContent;
-    if (data.nasPath !== undefined) mapped.nas_path = data.nasPath;
     if (data.localPath !== undefined) mapped.local_path = data.localPath;
     if (data.hasPaper !== undefined) mapped.hasPaper = !!data.hasPaper;
     if (data.paperReviewed !== undefined) mapped.paperReviewed = !!data.paperReviewed;

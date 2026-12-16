@@ -18,8 +18,10 @@ router.post('/search-index/rebuild', requireAdmin, projectController.rebuildSear
 // 归档模板（须在 /:id 通用路由之前）
 router.put('/:id/archive-template', requireAuth, projectController.updateArchiveTemplate);
 
-// 修改归档项目的工程归属（须在 /:id 通用路由之前）
-router.patch('/:id/master-project', requireAuth, projectController.changeMasterProject);
+// 项目↔合同弱关联（仅溯源参考，不参与统计；须在 /:id 通用路由之前）
+router.get('/:id/contracts', requireAuth, projectController.listProjectContracts);
+router.post('/:id/contracts', requireAuth, projectController.linkProjectContract);
+router.delete('/:id/contracts/:contractId', requireAuth, projectController.unlinkProjectContract);
 
 // 获取项目详情
 router.get('/:id', projectController.getProject);

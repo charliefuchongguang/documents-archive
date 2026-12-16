@@ -55,7 +55,7 @@ router.post('/classify', upload.single('file'), fileController.classify);
 // 获取项目文件状态（含队列状态）
 router.get('/status/:projectId', fileController.getStatus);
 
-// 查看文件（浏览器内联打开，从 NAS 读取）
+// 查看文件（浏览器内联打开，读取本地存储）
 router.get('/:id/view', fileController.view);
 
 // 重试转换失败的文件

@@ -1,7 +1,8 @@
 ﻿/**
  * 合同数据访问对象
- * - contracts：印花税合同台账（管理员维护），与归档项目/工程项目完全解耦
- * - 不再有合同—项目关联表，不参与任何业务统计
+ * - contracts：公司合同存档（管理员 + 业务共同维护），与归档项目相对独立
+ * - 项目↔合同为「弱关联」（project_contract_links），仅供溯源，不参与任何业务统计
+ * - 统计口径一律以项目为单元，禁止 JOIN 合同表计算金额
  */
 const crypto = require('crypto');
 const { getDatabase } = require('./init');
@@ -16,7 +17,8 @@ const CONTRACT_COLUMNS = `
   contract_date_raw, contract_date, contract_date_end,
   agency_fee, stamp_tax_due, stamp_tax_paid, copies, archive_date,
   is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
-  parent_contract_id, is_payment, source,
+  parent_contract_id, is_payment, is_framework, is_procedural,
+  department_id, source,
   legacy_sheet, legacy_row, legacy_extra,
   created_by, created_by_name, created_at, updated_at
 `;
@@ -44,9 +46,11 @@ const CONTRACT_TABLE_SQL = `
     credit_code_raw TEXT DEFAULT '',
     credit_codes TEXT DEFAULT '[]',
     contract_amount REAL,
-    is_anchor INTEGER NOT NULL DEFAULT 0,
     parent_contract_id TEXT,
     is_payment INTEGER NOT NULL DEFAULT 0,
+    is_framework INTEGER NOT NULL DEFAULT 0,
+    is_procedural INTEGER NOT NULL DEFAULT 0,
+    department_id TEXT,
     source TEXT DEFAULT 'manual',
     legacy_sheet TEXT,
     legacy_row INTEGER,
@@ -65,6 +69,8 @@ const CONTRACT_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_contracts_counterparty ON contracts(counterparty)',
   'CREATE INDEX IF NOT EXISTS idx_contracts_parent ON contracts(parent_contract_id)',
   'CREATE INDEX IF NOT EXISTS idx_contracts_date ON contracts(contract_date)',
+  'CREATE INDEX IF NOT EXISTS idx_contracts_framework ON contracts(is_framework)',
+  'CREATE INDEX IF NOT EXISTS idx_contracts_department ON contracts(department_id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_contracts_legacy ON contracts(legacy_sheet, legacy_row)'
 ];
 
@@ -90,6 +96,9 @@ const FIELD_TO_COLUMN = {
 contractAmount: 'contract_amount',
   parentContractId: 'parent_contract_id',
   isPayment: 'is_payment',
+  isFramework: 'is_framework',
+  isProcedural: 'is_procedural',
+  departmentId: 'department_id',
   source: 'source'
 };
 
@@ -98,6 +107,8 @@ function getDb() {
   if (!db) {
     throw new Error('数据库未初始化，请检查 better-sqlite3 是否正确安装');
   }
+  // 开启外键：删除合同时级联清理 project_contract_links 弱关联
+  db.pragma('foreign_keys = ON');
   if (!tableEnsured) {
     ensureSchema(db);
     tableEnsured = true;
@@ -149,9 +160,11 @@ function ensureSchema(db) {
       ['credit_code_raw', "TEXT DEFAULT ''"],
       ['credit_codes', "TEXT DEFAULT '[]'"],
       ['contract_amount', 'REAL'],
-      ['is_anchor', 'INTEGER NOT NULL DEFAULT 0'],
       ['parent_contract_id', 'TEXT'],
       ['is_payment', 'INTEGER NOT NULL DEFAULT 0'],
+      ['is_framework', 'INTEGER NOT NULL DEFAULT 0'],
+      ['is_procedural', 'INTEGER NOT NULL DEFAULT 0'],
+      ['department_id', 'TEXT'],
       ['source', "TEXT DEFAULT 'manual'"],
       ['legacy_sheet', 'TEXT'],
       ['legacy_row', 'INTEGER'],
@@ -164,6 +177,22 @@ function ensureSchema(db) {
       try {
         db.exec(`ALTER TABLE contracts ADD COLUMN ${name} ${type}`);
       } catch (e) { /* 忽略并发/重复 */ }
+    }
+
+    // is_anchor 为历史死字段（从未读写），一并清理；需先删掉引用它的遗留索引
+    if (columns.has('is_anchor')) {
+      try {
+        const idxRows = db.prepare("SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='contracts'").all();
+        for (const idx of idxRows) {
+          if (idx.sql && /\bis_anchor\b/.test(idx.sql)) {
+            try { db.exec(`DROP INDEX IF EXISTS ${idx.name}`); } catch (e) { /* 忽略 */ }
+          }
+        }
+        db.exec('ALTER TABLE contracts DROP COLUMN is_anchor');
+        console.log('[数据库] 已删除 contracts.is_anchor 死字段');
+      } catch (e) {
+        console.warn('[数据库] 删除 contracts.is_anchor 失败（可忽略）:', e.message);
+      }
     }
   }
 
@@ -204,6 +233,9 @@ function mapContractRow(row) {
 contractAmount: row.contract_amount,
     parentContractId: row.parent_contract_id || null,
     isPayment: !!row.is_payment,
+    isFramework: !!row.is_framework,
+    isProcedural: !!row.is_procedural,
+    departmentId: row.department_id || '',
     source: row.source || 'manual',
     legacySheet: row.legacy_sheet || '',
     legacyRow: row.legacy_row,
@@ -288,7 +320,7 @@ function buildPatch(data) {
       patch[column] = normalizeNumber(value);
     } else if (key === 'copies') {
       patch[column] = normalizeInteger(value);
-    } else if (['isConsolidatedTax', 'isPayment'].includes(key)) {
+    } else if (['isConsolidatedTax', 'isPayment', 'isFramework', 'isProcedural'].includes(key)) {
       patch[column] = normalizeBoolean(value);
     } else if (key === 'creditCodes') {
       patch[column] = JSON.stringify(Array.isArray(value) ? value : []);
@@ -347,6 +379,9 @@ function insertContract(data, source = 'manual') {
 contract_amount: patch.contract_amount ?? null,
     parent_contract_id: patch.parent_contract_id || null,
     is_payment: patch.is_payment ?? 0,
+    is_framework: patch.is_framework ?? 0,
+    is_procedural: patch.is_procedural ?? 0,
+    department_id: data.departmentId || patch.department_id || null,
     source: data.source || source,
     legacy_sheet: data.legacySheet || null,
     legacy_row: data.legacyRow ?? null,
@@ -366,7 +401,7 @@ contract_amount: patch.contract_amount ?? null,
       contract_date_raw, contract_date, contract_date_end,
       agency_fee, stamp_tax_due, stamp_tax_paid, copies, archive_date,
 is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
-      parent_contract_id, is_payment, source,
+      parent_contract_id, is_payment, is_framework, is_procedural, department_id, source,
       legacy_sheet, legacy_row, legacy_extra, created_by, created_by_name, created_at, updated_at
     ) VALUES (
       @id, @seq_no, @name, @counterparty, @total_investment,
@@ -374,7 +409,7 @@ is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
       @contract_date_raw, @contract_date, @contract_date_end,
       @agency_fee, @stamp_tax_due, @stamp_tax_paid, @copies, @archive_date,
       @is_consolidated_tax, @credit_code_raw, @credit_codes, @contract_amount,
-      @parent_contract_id, @is_payment, @source,
+      @parent_contract_id, @is_payment, @is_framework, @is_procedural, @department_id, @source,
       @legacy_sheet, @legacy_row, @legacy_extra, @created_by, @created_by_name, @created_at, @updated_at
     )
   `).run(values);
@@ -479,13 +514,22 @@ function listContracts({
   searchType = 'contract',
   paymentOnly = false,
   childOnly = false,
-  missingCredit = false
+  missingCredit = false,
+  frameworkOnly = false,
+  isPrivileged = false,
+  departmentId = ''
 } = {}) {
   const db = getDb();
   const offset = (Math.max(1, page) - 1) * Math.max(1, pageSize);
   const limit = Math.min(Math.max(1, pageSize), 10000);
   const conditions = [];
   const params = [];
+
+  // 可见范围：管理员全部；业务仅本部门 + 无部门归属的历史合同（1037 条导入数据无部门）
+  if (!isPrivileged) {
+    conditions.push("(c.department_id IS NULL OR c.department_id = '' OR c.department_id = ?)");
+    params.push(departmentId || '');
+  }
 
 if (search) {
     const sc = buildSearchCondition(search, ['c.name', 'c.counterparty', 'c.nature_raw']);
@@ -496,6 +540,7 @@ if (search) {
   }
 
   if (parseBoolQuery(paymentOnly)) conditions.push('c.is_payment = 1');
+  if (parseBoolQuery(frameworkOnly)) conditions.push('c.is_framework = 1');
   if (parseBoolQuery(childOnly)) conditions.push('c.parent_contract_id IS NOT NULL');
   if (parseBoolQuery(missingCredit)) {
     conditions.push("(c.credit_code_raw IS NULL OR TRIM(c.credit_code_raw) = '')");
@@ -522,7 +567,12 @@ if (search) {
 
 
 
-function searchContracts({ q = '', limit = 20 } = {}) {
+/**
+ * 合同搜索（关联选择器 / 父合同选择）
+ * 全公司可搜：框架合同可能由其它部门签订，按部门过滤会让项目关联不上。
+ * 仅返回名称/编号等只读摘要，不含金额与印花税字段。
+ */
+function searchContracts({ q = '', limit = 20, frameworkOnly = false } = {}) {
   const db = getDb();
   const conditions = [];
   const params = [];
@@ -534,14 +584,15 @@ function searchContracts({ q = '', limit = 20 } = {}) {
       params.push(...sc.params);
     }
   }
+  if (parseBoolQuery(frameworkOnly)) conditions.push('c.is_framework = 1');
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const lim = Math.min(Math.max(1, limit), 50);
   const rows = db.prepare(`
-    SELECT c.id, c.name, c.seq_no, c.is_payment
+    SELECT c.id, c.name, c.seq_no, c.is_payment, c.is_framework, c.counterparty
     FROM contracts c
     ${whereClause}
-    ORDER BY c.seq_no ASC, c.name ASC
+    ORDER BY c.is_framework DESC, c.seq_no ASC, c.name ASC
     LIMIT ?
   `).all(...params, lim);
 
@@ -550,7 +601,9 @@ function searchContracts({ q = '', limit = 20 } = {}) {
       id: r.id,
       name: r.name,
       seqNo: Number(r.seq_no) || 0,
-      isPayment: !!r.is_payment
+      isPayment: !!r.is_payment,
+      isFramework: !!r.is_framework,
+      counterparty: r.counterparty || ''
     }))
   };
 }

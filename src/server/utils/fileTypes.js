@@ -21,7 +21,7 @@ const OFFICE_MINERU_EXTS = ['.docx', '.pptx', '.xlsx'];
 /** 文本直读：跳过 MineRU，写入 md_content，可提取 */
 const TEXT_EXTS = ['.md', '.markdown', '.txt'];
 
-/** 仅存储：不转 MD、不可提取，只存本地/NAS */
+/** 仅存储：不转 MD、不可提取，只存本地 */
 const STORE_ONLY_EXTS = [
   '.doc',
   '.xls',
@@ -47,7 +47,16 @@ const STORE_ONLY_DOC_TYPES = [
   'cost_application',
   'cost_implementation',
   'cost_task_book',
-  'cost_other_attach'
+  'cost_other_attach',
+  // PPP咨询类：咨询报告/编写记录表/前期工作及批复/比选文件/中标类仍可摘录，其余仅存储
+  'consult_comparison_apply',
+  'consult_comparison_notice',
+  'consult_process',
+  'consult_financial_model',
+  'consult_report_approval',
+  'consult_ndrc_registration',
+  'consult_authorization',
+  'consult_archive_stats'
 ];
 
 const ALLOWED_EXTS = [...MINERU_EXTS, ...TEXT_EXTS, ...STORE_ONLY_EXTS];

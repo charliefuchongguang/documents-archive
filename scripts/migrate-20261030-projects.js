@@ -180,7 +180,7 @@ function main() {
       console.log('[迁移] 已删除 contract_project_links');
     }
 
-    // 6. 服务类型展示名对齐（code / nas_folder 不变）
+    // 6. 服务类型展示名对齐（code 不变）
     const categoryUpdates = [
       { id: 'cat_tender', name: '招标代理', sortOrder: 1 },
       { id: 'cat_cost', name: '造价咨询', sortOrder: 2 },

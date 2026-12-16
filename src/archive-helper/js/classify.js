@@ -101,6 +101,20 @@ window.Classify = {
    */
   FOLDER_RULES: [
     { docType: 'contract', keywords: ['代理服务合同', '委托代理合同', '招标代理合同', '代理合同', '委托合同', '服务合同'] },
+    // PPP咨询类（《业务档案归档管理办法》第五条）；匹配按关键词长度倒序，避免「咨询报告」抢走「咨询报告编写记录表」
+    { docType: 'consult_comparison_doc', keywords: ['咨询比选文件', '比选文件'] },
+    { docType: 'consult_comparison_apply', keywords: ['比选申请文件', '比选申请'] },
+    { docType: 'consult_comparison_notice', keywords: ['比选公告'] },
+    { docType: 'consult_contract', keywords: ['委托咨询合同', '咨询合同'] },
+    { docType: 'consult_early_work', keywords: ['前期工作及批复', '前期工作', '工可报告', '工可及批复'] },
+    { docType: 'consult_process', keywords: ['过程文件', '汇报文件'] },
+    { docType: 'consult_report_record', keywords: ['咨询报告编写记录表', '咨询报告编写', '编写记录表'] },
+    { docType: 'consult_report', keywords: ['咨询报告', '特许经营方案', '特许经营协议', '绩效评价', '中期评估'] },
+    { docType: 'consult_financial_model', keywords: ['财务测算模型', '财务测算', '测算模型'] },
+    { docType: 'consult_report_approval', keywords: ['咨询成果批复', '成果批复'] },
+    { docType: 'consult_ndrc_registration', keywords: ['发改委入库信息', '入库信息', '在线审批监管平台'] },
+    { docType: 'consult_authorization', keywords: ['授权文件', '实施机构', '出资人代表'] },
+    { docType: 'consult_archive_stats', keywords: ['归档统计表', '资料归档统计'] },
     { docType: 'approval', keywords: ['批复'] },
     { docType: 'prequal_notice', keywords: ['资格预审公告'] },
     { docType: 'prequal_review', keywords: ['资格预审评审报告', '资格预审报告', '评审报告'] },

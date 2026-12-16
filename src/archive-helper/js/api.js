@@ -276,7 +276,8 @@ window.API = {
     search = '',
     paymentOnly = false,
     childOnly = false,
-    missingCredit = false
+    missingCredit = false,
+    frameworkOnly = false
   } = {}) {
     const params = new URLSearchParams();
     params.set('page', String(page));
@@ -285,6 +286,7 @@ window.API = {
     if (paymentOnly) params.set('paymentOnly', '1');
     if (childOnly) params.set('childOnly', '1');
     if (missingCredit) params.set('missingCredit', '1');
+    if (frameworkOnly) params.set('frameworkOnly', '1');
     return Http.get('/contracts?' + params.toString());
   },
 
@@ -306,62 +308,31 @@ window.API = {
     return Http.del('/contracts/' + encodeURIComponent(id));
   },
 
-  async searchContracts(q, limit = 20) {
+  async searchContracts(q, limit = 20, { frameworkOnly = false } = {}) {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
     params.set('limit', String(limit));
+    if (frameworkOnly) params.set('frameworkOnly', '1');
     return Http.get('/contracts/search?' + params.toString());
   },
 
   // ==========================================
-  // 工程项目 API（业主立项工程，仅用于归档分组）
+  // 项目 ↔ 合同 弱关联（仅溯源参考，不参与统计）
   // ==========================================
 
-  async listMasterProjects({
-    page = 1,
-    pageSize = 20,
-    search = '',
-    ownerName = '',
-    year = '',
-    status = ''
-  } = {}) {
-    const params = new URLSearchParams();
-    params.set('page', String(page));
-    params.set('pageSize', String(pageSize));
-    if (search) params.set('search', search);
-    if (ownerName) params.set('ownerName', ownerName);
-    if (year) params.set('year', year);
-    if (status) params.set('status', status);
-    return Http.get('/master-projects?' + params.toString());
+  async listProjectContracts(projectId) {
+    return Http.get('/projects/' + encodeURIComponent(projectId) + '/contracts');
   },
 
-  async searchMasterProjects(q, limit = 5) {
-    const params = new URLSearchParams();
-    if (q) params.set('q', q);
-    params.set('limit', String(limit));
-    return Http.get('/master-projects/search?' + params.toString());
+  async linkProjectContract(projectId, contractId) {
+    return Http.post('/projects/' + encodeURIComponent(projectId) + '/contracts', { contractId });
   },
 
-  async getMasterProject(id) {
-    return Http.get('/master-projects/' + encodeURIComponent(id));
+  async unlinkProjectContract(projectId, contractId) {
+    return Http.del('/projects/' + encodeURIComponent(projectId) + '/contracts/' + encodeURIComponent(contractId));
   },
 
-  async createMasterProject(data) {
-    return Http.post('/master-projects', data || {});
-  },
-
-  async updateMasterProject(id, data) {
-    return Http.put('/master-projects/' + encodeURIComponent(id), data || {});
-  },
-
-  async deleteMasterProject(id) {
-    return Http.del('/master-projects/' + encodeURIComponent(id));
-  },
-
-  async updateProjectMasterProject(projectId, masterProjectId, ownerNameSnapshot = '') {
-    return Http.patch('/projects/' + encodeURIComponent(projectId) + '/master-project', {
-      masterProjectId: masterProjectId || null,
-      ownerNameSnapshot
-    });
+  async listContractProjects(contractId) {
+    return Http.get('/contracts/' + encodeURIComponent(contractId) + '/projects');
   }
 };

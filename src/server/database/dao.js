@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 数据访问对象 - 封装所有数据库 CRUD 操作
  * 使用 better-sqlite3 同步 API，通过单例模式管理数据库连接
  */
@@ -23,8 +23,6 @@ function getDb() {
 
 /** 招标分类固定 id（创建默认 / 旧数据回填） */
 const CATEGORY_TENDER_ID = 'cat_tender';
-/** NAS 缺省子目录 */
-const DEFAULT_NAS_FOLDER = '招标类';
 
 /**
  * 列出全部项目业务分类（按 sort_order）
@@ -33,7 +31,7 @@ const DEFAULT_NAS_FOLDER = '招标类';
 function listProjectCategories() {
   const db = getDb();
   return db.prepare(`
-    SELECT id, code, name, nas_folder, sort_order, created_at, updated_at
+    SELECT id, code, name, sort_order, created_at, updated_at
     FROM project_categories
     ORDER BY sort_order ASC, name ASC
   `).all();
@@ -48,7 +46,7 @@ function getProjectCategory(idOrCode) {
   if (!idOrCode) return undefined;
   const db = getDb();
   return db.prepare(`
-    SELECT id, code, name, nas_folder, sort_order, created_at, updated_at
+    SELECT id, code, name, sort_order, created_at, updated_at
     FROM project_categories
     WHERE id = ? OR code = ?
   `).get(idOrCode, idOrCode);
@@ -78,7 +76,7 @@ function resolveProjectCategory(categoryId, categoryCode) {
 
 /**
  * 创建项目
- * @param {Object} params - { id, name, createdBy, createdByName, departmentId, categoryId, procurementType, region, projectNo }
+ * @param {Object} params - { id, name, createdBy, createdByName, departmentId, categoryId, procurementType, region, projectNo, isLegacy }
  * @returns {Object} 新创建的项目记录
  */
 function createProject({
@@ -91,8 +89,7 @@ function createProject({
   procurementType = 'G',
   region = '',
   projectNo = '',
-  masterProjectId = null,
-  ownerNameSnapshot = ''
+  isLegacy = false
 }) {
   const db = getDb();
   const resolvedCategoryId = categoryId || CATEGORY_TENDER_ID;
@@ -100,9 +97,8 @@ function createProject({
   const stmt = db.prepare(`
     INSERT INTO projects (
       id, name, status, created_by, created_by_name, updated_by, updated_by_name,
-      department_id, category_id, procurement_type, region, project_no,
-      master_project_id, owner_name_snapshot
-    ) VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      department_id, category_id, procurement_type, region, project_no, is_legacy
+    ) VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     id,
@@ -116,8 +112,7 @@ function createProject({
     type,
     region || '',
     projectNo || '',
-    masterProjectId || null,
-    ownerNameSnapshot || ''
+    isLegacy ? 1 : 0
   );
   return getProjectWithDepartment(id);
 }
@@ -176,7 +171,7 @@ function getProject(id) {
 }
 
 /**
- * 获取项目详情（含部门、分类名称与 NAS 目录）
+ * 获取项目详情（含部门、分类名称）
  * @param {string} id
  * @returns {Object|undefined}
  */
@@ -188,27 +183,12 @@ function getProjectWithDepartment(id) {
       d.sort_order AS department_sort_order,
       c.code AS category_code,
       c.name AS category_name,
-      c.sort_order AS category_sort_order,
-      c.nas_folder AS category_nas_folder,
-      mp.name AS master_project_name,
-      mp.project_no AS master_project_no,
-      mp.owner_name AS master_project_owner_name
+      c.sort_order AS category_sort_order
     FROM projects p
     LEFT JOIN departments d ON d.id = p.department_id
     LEFT JOIN project_categories c ON c.id = p.category_id
-    LEFT JOIN master_projects mp ON mp.id = p.master_project_id
     WHERE p.id = ?
   `).get(id);
-}
-
-/**
- * 取项目 NAS 子目录（缺省招标类）
- * @param {string} projectId
- * @returns {string}
- */
-function getProjectNasFolder(projectId) {
-  const project = getProjectWithDepartment(projectId);
-  return (project && project.category_nas_folder) || DEFAULT_NAS_FOLDER;
 }
 
 /**
@@ -313,7 +293,6 @@ const PROJECT_LIST_FROM_JOIN = `
   LEFT JOIN departments d ON d.id = p.department_id
   LEFT JOIN project_categories c ON c.id = p.category_id
   LEFT JOIN project_search_index psi ON psi.project_id = p.id
-  LEFT JOIN master_projects mp ON mp.id = p.master_project_id
 `;
 
 /**
@@ -414,7 +393,6 @@ function getProjects({
   amountMax = '',
   mileageMin = '',
   mileageMax = '',
-  masterProjectId = '',
   years = [],
   ownerNames = []
 } = {}) {
@@ -434,25 +412,17 @@ function getProjects({
   if (search) {
     let fields;
     if (fieldKey === 'name_overview') {
-      fields = ['p.name', 'p.project_no', 'p.owner_name_snapshot', 'mp.name', 'psi.project_overview'];
+      fields = ['p.name', 'p.project_no', 'psi.project_overview'];
     } else if (SEARCH_FIELD_COLUMNS[fieldKey]) {
       fields = [SEARCH_FIELD_COLUMNS[fieldKey]];
     } else {
-      fields = ['p.name', 'p.project_no', 'p.owner_name_snapshot', 'mp.name', 'psi.project_overview'];
+      fields = ['p.name', 'p.project_no', 'psi.project_overview'];
     }
     const searchCondition = buildSearchCondition(search, fields);
     if (searchCondition) {
       conditions.push(searchCondition.condition);
       params.push(...searchCondition.params);
     }
-  }
-
-  const masterFilter = String(masterProjectId || '').trim();
-  if (masterFilter === 'unassigned') {
-    conditions.push('(p.master_project_id IS NULL OR p.master_project_id = \'\')');
-  } else if (masterFilter) {
-    conditions.push('p.master_project_id = ?');
-    params.push(masterFilter);
   }
 
   const normalizedYears = (Array.isArray(years) ? years : [])
@@ -604,10 +574,6 @@ function getProjects({
       c.code AS category_code,
       c.name AS category_name,
       c.sort_order AS category_sort_order,
-      c.nas_folder AS category_nas_folder,
-      mp.name AS master_project_name,
-      mp.project_no AS master_project_no,
-      mp.owner_name AS master_project_owner_name,
       (SELECT COUNT(*) FROM files f WHERE f.project_id = p.id AND f.has_paper = 1) AS paper_total,
       (SELECT COUNT(*) FROM files f WHERE f.project_id = p.id AND f.has_paper = 1 AND f.paper_reviewed = 1) AS paper_confirmed
     ${PROJECT_LIST_FROM_JOIN}
@@ -686,56 +652,6 @@ function getProjectCategoryCounts({ isPrivileged = false, userId = '', departmen
 }
 
 /**
- * 可见范围内未归属工程项目的归档项目数量
- * @param {Object} options
- * @returns {number}
- */
-function countUnassignedProjects({ isPrivileged = false, userId = '', departmentId = '' } = {}) {
-  const db = getDb();
-  const { conditions, params } = buildProjectVisibilityConditions({ isPrivileged, userId, departmentId });
-  conditions.push('(p.master_project_id IS NULL OR p.master_project_id = \'\')');
-  const whereClause = `WHERE ${conditions.join(' AND ')}`;
-  const row = db.prepare(`SELECT COUNT(*) AS cnt ${PROJECT_LIST_FROM_JOIN} ${whereClause}`).get(...params);
-  return Number(row?.cnt) || 0;
-}
-
-/**
- * 修改归档项目的工程归属
- * @param {string} projectId
- * @param {string|null} masterProjectId
- * @param {string} [ownerNameSnapshot]
- * @returns {Object}
- */
-function updateProjectMaster(projectId, masterProjectId, ownerNameSnapshot = '') {
-  const db = getDb();
-  const current = getProject(projectId);
-  if (!current) {
-    throw Object.assign(new Error('项目不存在'), { status: 404 });
-  }
-  const target = masterProjectId ? String(masterProjectId).trim() : '';
-  let snapshot = String(ownerNameSnapshot || '');
-  if (target) {
-    const master = db.prepare('SELECT id, owner_name FROM master_projects WHERE id = ?').get(target);
-    if (!master) {
-      throw Object.assign(new Error('工程项目不存在'), { status: 404 });
-    }
-    if (!snapshot) snapshot = master.owner_name || '';
-  } else {
-    snapshot = '';
-  }
-  db.prepare(`
-    UPDATE projects
-    SET master_project_id = ?, owner_name_snapshot = ?, updated_at = datetime('now')
-    WHERE id = ?
-  `).run(target || null, snapshot, projectId);
-  try {
-    db.prepare('UPDATE project_search_index SET master_project_id = ? WHERE project_id = ?')
-      .run(target || null, projectId);
-  } catch (e) { /* 索引表可能尚未建立，忽略 */ }
-  return getProjectWithDepartment(projectId);
-}
-
-/**
  * 更新项目
  * @param {string} id - 项目 ID
  * @param {Object} data - 待更新的字段（camelCase 自动转 snake_case）
@@ -803,15 +719,15 @@ function deleteProject(id) {
 
 /**
  * 添加文件记录
- * @param {Object} params - { id, projectId, docType, fileName, mdContent, nasPath, localPath, segmentNo, contentHash }
+ * @param {Object} params - { id, projectId, docType, fileName, mdContent, localPath, segmentNo, contentHash }
  * @returns {Object} 新创建的文件记录
  */
-function createFile({ id, projectId, docType, fileName, mdContent, nasPath, localPath = null, segmentNo = 0, contentHash = null, folderKey = '' }) {
+function createFile({ id, projectId, docType, fileName, mdContent, localPath = null, segmentNo = 0, contentHash = null, folderKey = '' }) {
   const db = getDb();
   db.prepare(`
-    INSERT INTO files (id, project_id, doc_type, segment_no, file_name, md_content, status, nas_path, local_path, content_hash, folder_key)
-    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
-  `).run(id, projectId, docType, segmentNo, fileName, mdContent, nasPath, localPath, contentHash, folderKey || '');
+    INSERT INTO files (id, project_id, doc_type, segment_no, file_name, md_content, status, local_path, content_hash, folder_key)
+    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+  `).run(id, projectId, docType, segmentNo, fileName, mdContent, localPath, contentHash, folderKey || '');
   return getFile(id);
 }
 
@@ -864,7 +780,7 @@ function getFilesByProject(projectId) {
 }
 
 /**
- * 统计指定标段及之后标段的文件数（用于阻止删除标段）
+ * 统计指定标段及之后标段的文件数（用于提示删除影响范围）
  * @param {string} projectId
  * @param {number} fromSegmentNo - 1-based
  * @returns {number}
@@ -879,6 +795,55 @@ function countFilesFromSegment(projectId, fromSegmentNo) {
 }
 
 /**
+ * 删除标段后的级联重编号（事务）
+ * - 被删标段下的文件：segment_no → 0（未分配）
+ * - 后续标段文件：segment_no → -1（前移）
+ * - merged_data.segment_form_data：按下标 splice，保持与标段配置对齐
+ * @param {string} projectId
+ * @param {number} removedIndex - 0-based 标段下标
+ * @returns {{ unassigned: number, shifted: number }}
+ */
+function applySegmentRemoval(projectId, removedIndex) {
+  const db = getDb();
+  if (!Number.isInteger(removedIndex) || removedIndex < 0) {
+    return { unassigned: 0, shifted: 0 };
+  }
+  const segNo = Number(removedIndex) + 1;
+  const run = db.transaction(() => {
+    const unassigned = db.prepare(`
+      UPDATE files SET segment_no = 0
+      WHERE project_id = ? AND COALESCE(segment_no, 0) = ?
+    `).run(projectId, segNo).changes;
+    const shifted = db.prepare(`
+      UPDATE files SET segment_no = segment_no - 1
+      WHERE project_id = ? AND COALESCE(segment_no, 0) > ?
+    `).run(projectId, segNo).changes;
+
+    const row = db.prepare('SELECT segment_form_data FROM merged_data WHERE project_id = ?').get(projectId);
+    if (row && row.segment_form_data) {
+      let list = null;
+      try { list = JSON.parse(row.segment_form_data); } catch { list = null; }
+      if (Array.isArray(list)) {
+        list.splice(removedIndex, 1);
+        db.prepare(`
+          UPDATE merged_data SET segment_form_data = ?, updated_at = datetime('now')
+          WHERE project_id = ?
+        `).run(JSON.stringify(list), projectId);
+      }
+    }
+    return { unassigned: Number(unassigned) || 0, shifted: Number(shifted) || 0 };
+  });
+
+  const result = run();
+  try {
+    require('./projectSearchIndex').rebuildProjectSearchIndex(projectId);
+  } catch (e) {
+    console.warn('[查询索引] 重建失败:', e.message);
+  }
+  return result;
+}
+
+/**
  * 获取项目指定标段的文件（不含 md_content）
  * @param {string} projectId
  * @param {number} segmentNo
@@ -887,7 +852,7 @@ function countFilesFromSegment(projectId, fromSegmentNo) {
 function getFilesByProjectAndSegment(projectId, segmentNo) {
   const db = getDb();
   return db.prepare(`
-    SELECT id, project_id, doc_type, file_name, segment_no, status, nas_path, local_path, folder_key, created_at
+    SELECT id, project_id, doc_type, file_name, segment_no, status, local_path, folder_key, created_at
     FROM files
     WHERE project_id = ? AND segment_no = ?
     ORDER BY created_at
@@ -904,7 +869,7 @@ function getFilesForProjects(projectIds) {
   const db = getDb();
   const placeholders = projectIds.map(() => '?').join(', ');
   return db.prepare(`
-    SELECT id, project_id, doc_type, file_name, segment_no, status, nas_path, local_path, folder_key, created_at
+    SELECT id, project_id, doc_type, file_name, segment_no, status, local_path, folder_key, created_at
     FROM files
     WHERE project_id IN (${placeholders})
     ORDER BY created_at
@@ -935,7 +900,7 @@ function updateFile(id, data) {
   const values = [];
 
   const allowedFields = [
-    'md_content', 'extracted_data', 'status', 'nas_path', 'local_path', 'file_name',
+    'md_content', 'extracted_data', 'status', 'local_path', 'file_name',
     'error_msg', 'mineru_output_dir', 'content_hash', 'has_paper', 'paper_reviewed', 'folder_key'
   ];
   for (const [key, val] of Object.entries(data)) {
@@ -963,6 +928,23 @@ function updateFile(id, data) {
 function deleteFile(id) {
   const db = getDb();
   db.prepare('DELETE FROM files WHERE id = ?').run(id);
+}
+
+/**
+ * 查找共用同一本地存储路径的其它文件记录
+ * 用于删除/覆盖时避免误删被多条记录共用的物理文件
+ * @param {{ localPath?: string|null }} paths
+ * @param {string} excludeFileId - 排除的文件 ID
+ * @returns {Array<{ id: string, file_name: string, local_path: string }>}
+ */
+function getFilesSharingStoragePath({ localPath } = {}, excludeFileId) {
+  if (!localPath) return [];
+
+  const db = getDb();
+  return db.prepare(`
+    SELECT id, file_name, local_path FROM files
+    WHERE local_path = ? AND id <> ?
+  `).all(localPath, excludeFileId || '');
 }
 
 /**
@@ -1183,18 +1165,18 @@ function getProjectRegion(projectId) {
 module.exports = {
   getDb,
   CATEGORY_TENDER_ID,
-  DEFAULT_NAS_FOLDER,
   listProjectCategories,
   getProjectCategory,
   resolveProjectCategory,
-  createProject, getProject, getProjectWithDepartment, getProjectNasFolder, getProjects, getProjectStats,
-  getProjectCategoryCounts, countUnassignedProjects, updateProjectMaster,
+  createProject, getProject, getProjectWithDepartment, getProjects, getProjectStats,
+  getProjectCategoryCounts,
   updateProject, deleteProject,
   findProjectByNameInCategory,
   findProjectByProjectNo,
   isProjectOwner, canAccessProject, touchProjectUpdater, reassignProjectOwnership,
-  createFile, getFile, getFilesByProject, getFilesByProjectAndSegment, getFilesForProjects, countFilesFromSegment, getFilesByIds,
+  createFile, getFile, getFilesByProject, getFilesByProjectAndSegment, getFilesForProjects, countFilesFromSegment, applySegmentRemoval, getFilesByIds,
   findDuplicateFile, updateFile, deleteFile, updateFileSegmentNo, resetPaperReviewedByProject,
+  getFilesSharingStoragePath,
   saveMergedData, getMergedData,
   createUser, getUserByUsername, getUserById, getUsers, deleteUser, updateUserPassword,
   updateProjectSegments, getProjectSegments, updateProjectProcurementType, getProjectProcurementType,

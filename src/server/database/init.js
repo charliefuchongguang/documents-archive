@@ -34,8 +34,6 @@ function initDatabase() {
     // 建表 SQL
     const createTables = `
       -- projects = 归档项目（业务主对象）：本公司承接的一个服务包的归档单元
-      -- master_projects = 工程项目（辅助分组）：业主的立项工程，仅用于把归档项目归堆
-      -- 注意：表名里的 master 是“上一级”而非“更重要”，业务主对象始终是 projects。
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -60,6 +58,7 @@ function initDatabase() {
         paper_reviewed_at TEXT,
         paper_review_comment TEXT DEFAULT '',
         archive_template TEXT DEFAULT '',
+        is_legacy INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))
       );
@@ -73,7 +72,6 @@ function initDatabase() {
         extracted_data TEXT,
         status TEXT DEFAULT 'pending',
         error_msg TEXT,
-        nas_path TEXT,
         local_path TEXT,
         mineru_output_dir TEXT,
         segment_no INTEGER DEFAULT 0,
@@ -106,7 +104,6 @@ function initDatabase() {
         id TEXT PRIMARY KEY,
         code TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
-        nas_folder TEXT NOT NULL,
         sort_order INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now'))
@@ -139,33 +136,6 @@ function initDatabase() {
       );
 
       CREATE TABLE IF NOT EXISTS project_no_seq (
-        year TEXT NOT NULL,
-        current_seq INTEGER DEFAULT 0,
-        PRIMARY KEY (year)
-      );
-
-      -- 工程项目：业主的立项工程，只承担“归档项目分组”职责，不是本公司承接的业务对象
-      CREATE TABLE IF NOT EXISTS master_projects (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        project_no TEXT DEFAULT '',
-        owner_name TEXT DEFAULT '',
-        owner_credit_code TEXT DEFAULT '',
-        region TEXT DEFAULT '',
-        industry TEXT DEFAULT '公路',
-        total_investment REAL,
-        construction_scale TEXT DEFAULT '',
-        manager TEXT DEFAULT '',
-        status TEXT DEFAULT 'active',
-        remark TEXT DEFAULT '',
-        created_by TEXT,
-        created_by_name TEXT DEFAULT '',
-        created_at TEXT DEFAULT (datetime('now')),
-        updated_at TEXT DEFAULT (datetime('now'))
-      );
-
-      -- 工程项目编号序列（与归档项目编号序列分开，避免混号）
-      CREATE TABLE IF NOT EXISTS master_project_no_seq (
         year TEXT NOT NULL,
         current_seq INTEGER DEFAULT 0,
         PRIMARY KEY (year)
@@ -259,9 +229,7 @@ function initDatabase() {
       'ALTER TABLE projects ADD COLUMN paper_review_comment TEXT DEFAULT \'\'',
       'ALTER TABLE projects ADD COLUMN archive_template TEXT DEFAULT \'\'',
       'ALTER TABLE projects ADD COLUMN project_no TEXT DEFAULT \'\'',
-      'ALTER TABLE projects ADD COLUMN master_project_id TEXT',
-      'ALTER TABLE projects ADD COLUMN seq_in_project INTEGER',
-      'ALTER TABLE projects ADD COLUMN owner_name_snapshot TEXT DEFAULT \'\'',
+      'ALTER TABLE projects ADD COLUMN is_legacy INTEGER DEFAULT 0',
       'ALTER TABLE merged_data ADD COLUMN segment_form_data TEXT',
       'ALTER TABLE files ADD COLUMN has_paper INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE files ADD COLUMN paper_reviewed INTEGER NOT NULL DEFAULT 0',
@@ -277,15 +245,6 @@ function initDatabase() {
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone)');
     } catch (e) { /* 忽略 */ }
     // 归档项目不做同名查重（同一工程下分年度/分标段同名是真实业务）
-    try {
-      db.exec('CREATE INDEX IF NOT EXISTS idx_projects_master ON projects(master_project_id)');
-    } catch (e) { /* 忽略 */ }
-    try {
-      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_master_projects_no ON master_projects(project_no) WHERE project_no <> \'\'');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_master_projects_name ON master_projects(name)');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_master_projects_owner ON master_projects(owner_name)');
-      db.exec('CREATE INDEX IF NOT EXISTS idx_master_projects_status ON master_projects(status)');
-    } catch (e) { /* 忽略 */ }
     try {
       db.exec('CREATE INDEX IF NOT EXISTS idx_psi_seg_win_date ON project_search_segment(win_notice_date)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_psi_seg_win_amount ON project_search_segment(win_amount)');
@@ -306,8 +265,14 @@ function initDatabase() {
     // 项目业务分类（招标/咨询/造价）种子与旧数据回填
     migrateProjectCategoryData(db);
 
-    // 服务类型展示名对齐线框：招标代理 / 造价咨询 / 咨询（code 与 NAS 目录不变）
+    // 服务类型展示名对齐线框：招标代理 / 造价咨询 / 咨询
     migrateProjectCategoryNaming(db);
+
+    // 清理历史 NAS 遗留字段（已弃用 NAS 存储）
+    migrateDropLegacyNasColumns(db);
+
+    // 撤除「工程项目」模块，改为项目↔框架合同弱关联
+    migrateDropMasterProjects(db);
 
     // 查询辅助表：确保存在并全量回填（可重复执行）
     migrateProjectSearchIndex(db);
@@ -473,8 +438,87 @@ function migrateProjectCreatorData(db) {
 }
 
 /**
+ * 清理历史 NAS 遗留字段（已移除 NAS 存储，全部改为本地磁盘）
+ * - files.nas_path
+ * - project_categories.nas_folder（NOT NULL，旧库带列时无法再插入种子，需一并删除）
+ * SQLite 3.35+ 支持 DROP COLUMN；不支持时静默跳过，旧列保留但不影响业务。
+ * @param {import('better-sqlite3').Database} db
+ */
+function migrateDropLegacyNasColumns(db) {
+  const colsOf = (table) => {
+    try {
+      return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    } catch (e) {
+      return new Set();
+    }
+  };
+
+  if (colsOf('files').has('nas_path')) {
+    try {
+      db.exec('ALTER TABLE files DROP COLUMN nas_path');
+      console.log('[数据库] 已删除 files.nas_path 列');
+    } catch (e) {
+      console.warn('[数据库] 删除 files.nas_path 失败（可忽略）:', e.message);
+    }
+  }
+
+  if (colsOf('project_categories').has('nas_folder')) {
+    try {
+      db.exec('ALTER TABLE project_categories DROP COLUMN nas_folder');
+      console.log('[数据库] 已删除 project_categories.nas_folder 列');
+    } catch (e) {
+      console.warn('[数据库] 删除 project_categories.nas_folder 失败（可忽略）:', e.message);
+    }
+  }
+}
+
+/**
+ * 撤除「工程项目」模块（2026-12-09）
+ * 该概念用户理解困难，改为「项目 ↔ 框架合同」弱关联，相关表与列一并清理。
+ * SQLite 3.35+ 支持 DROP COLUMN；不支持时静默跳过，旧列保留但不再读写。
+ * @param {import('better-sqlite3').Database} db
+ */
+function migrateDropMasterProjects(db) {
+  const colsOf = (table) => {
+    try {
+      return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    } catch (e) {
+      return new Set();
+    }
+  };
+  const dropColumn = (table, column) => {
+    if (!colsOf(table).has(column)) return;
+    try {
+      db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+      console.log(`[数据库] 已删除 ${table}.${column} 列`);
+    } catch (e) {
+      console.warn(`[数据库] 删除 ${table}.${column} 失败（可忽略）:`, e.message);
+    }
+  };
+
+  // 先删索引，避免 DROP COLUMN 因索引引用而失败
+  for (const idx of ['idx_projects_master', 'idx_psi_master']) {
+    try { db.exec(`DROP INDEX IF EXISTS ${idx}`); } catch (e) { /* 忽略 */ }
+  }
+
+  dropColumn('projects', 'master_project_id');
+  dropColumn('projects', 'seq_in_project');
+  dropColumn('projects', 'owner_name_snapshot');
+  dropColumn('project_search_index', 'master_project_id');
+
+  for (const table of ['master_projects', 'master_project_no_seq']) {
+    try {
+      db.exec(`DROP TABLE IF EXISTS ${table}`);
+      console.log(`[数据库] 已删除 ${table} 表`);
+    } catch (e) {
+      console.warn(`[数据库] 删除 ${table} 失败（可忽略）:`, e.message);
+    }
+  }
+}
+
+/**
  * 服务类型展示名对齐：招标代理 / 造价咨询 / 咨询
- * 只改 name 与 sort_order，code 与 nas_folder 保持不变，避免影响 NAS 归档路径
+ * 只改 name 与 sort_order
  * @param {import('better-sqlite3').Database} db
  */
 function migrateProjectCategoryNaming(db) {
@@ -540,17 +584,28 @@ const CATEGORY_TENDER_ID = 'cat_tender';
  */
 function migrateProjectCategoryData(db) {
   const categorySeeds = [
-    { id: 'cat_tender', code: 'tender', name: '招标', nasFolder: '招标类', sortOrder: 1 },
-    { id: 'cat_consult', code: 'consult', name: '咨询', nasFolder: '咨询类', sortOrder: 2 },
-    { id: 'cat_cost', code: 'cost', name: '造价', nasFolder: '造价类', sortOrder: 3 }
+    { id: 'cat_tender', code: 'tender', name: '招标', sortOrder: 1 },
+    { id: 'cat_consult', code: 'consult', name: '咨询', sortOrder: 2 },
+    { id: 'cat_cost', code: 'cost', name: '造价', sortOrder: 3 }
   ];
 
-  const insertStmt = db.prepare(`
-    INSERT OR IGNORE INTO project_categories (id, code, name, nas_folder, sort_order)
-    VALUES (?, ?, ?, ?, ?)
-  `);
+  // 旧库仍保留 nas_folder 列（历史遗留），新库已删除该列；按实际列缺失情况兼容写入
+  const categoryCols = db.prepare('PRAGMA table_info(project_categories)').all().map((c) => c.name);
+  const insertStmt = categoryCols.includes('nas_folder')
+    ? db.prepare(`
+        INSERT OR IGNORE INTO project_categories (id, code, name, nas_folder, sort_order)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+    : db.prepare(`
+        INSERT OR IGNORE INTO project_categories (id, code, name, sort_order)
+        VALUES (?, ?, ?, ?)
+      `);
   for (const seed of categorySeeds) {
-    insertStmt.run(seed.id, seed.code, seed.name, seed.nasFolder, seed.sortOrder);
+    if (categoryCols.includes('nas_folder')) {
+      insertStmt.run(seed.id, seed.code, seed.name, '', seed.sortOrder);
+    } else {
+      insertStmt.run(seed.id, seed.code, seed.name, seed.sortOrder);
+    }
   }
 
   const cols = db.prepare('PRAGMA table_info(projects)').all().map((c) => c.name);

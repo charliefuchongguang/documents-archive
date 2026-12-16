@@ -25,7 +25,21 @@ const CLASSIFIABLE_TYPES = [
   { key: 'prequal_notice', label: '资格预审公告', hint: '资格预审公告' },
   { key: 'prequal_doc', label: '资格预审文件', hint: '资格预审文件、资格预审申请文件' },
   { key: 'prequal_review', label: '评审报告（资格预审）', hint: '资格预审评审报告' },
-  { key: 'other_attach', label: '其它附件', hint: '无法归入以上任何类型的其它材料' }
+  { key: 'other_attach', label: '其它附件', hint: '无法归入以上任何类型的其它材料' },
+  // PPP咨询类（《业务档案归档管理办法》第五条）
+  { key: 'consult_comparison_doc', label: '咨询比选文件', hint: '咨询比选文件、比选文件、比选邀请等' },
+  { key: 'consult_comparison_apply', label: '比选申请文件', hint: '比选申请文件、比选响应文件' },
+  { key: 'consult_comparison_notice', label: '比选公告', hint: '比选公告、咨询比选公告' },
+  { key: 'consult_contract', label: '委托咨询合同', hint: '委托咨询合同、咨询合同' },
+  { key: 'consult_early_work', label: '前期工作及批复', hint: '工程可行性研究报告及批复、初步设计及批复等前期成果' },
+  { key: 'consult_process', label: '过程文件', hint: '咨询过程文件、汇报文件、阶段成果' },
+  { key: 'consult_report_record', label: '咨询报告编写记录表', hint: '咨询报告编写记录、编写记录表' },
+  { key: 'consult_report', label: '咨询报告', hint: '咨询报告、特许经营方案、初步协议、特许经营协议、绩效评价报告、中期评估报告' },
+  { key: 'consult_financial_model', label: '财务测算模型', hint: '财务测算模型、测算表格、经济测算' },
+  { key: 'consult_report_approval', label: '咨询成果批复', hint: '咨询成果批复、成果审查意见' },
+  { key: 'consult_ndrc_registration', label: '发改委入库信息', hint: '全国投资项目在线审批监管平台截图、发改委入库信息' },
+  { key: 'consult_authorization', label: '授权文件（实施机构、政府出资人代表）', hint: '实施机构授权文件、政府出资人代表授权' },
+  { key: 'consult_archive_stats', label: '公司项目资料归档统计表', hint: '公司项目资料归档统计表、归档统计表' }
 ];
 
 const ALLOWED_KEYS = new Set(CLASSIFIABLE_TYPES.map((t) => t.key));
@@ -43,7 +57,7 @@ function buildPrompt(content) {
     .map((t, i) => `${i + 1}. ${t.key}（${t.label}；${t.hint}）`)
     .join('\n');
 
-  return `你是招标代理行业档案归类助手。请根据下面的文档内容，判断它属于哪一类归档文档。
+  return `你是招投标与工程咨询行业档案归类助手。请根据下面的文档内容，判断它属于哪一类归档文档。
 
 可选类型（只能从以下 key 中选择一个）：
 ${options}
