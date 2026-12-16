@@ -8,8 +8,8 @@
 const dao = require('../database/dao');
 const archiveDao = require('../database/archiveDao');
 const userMgmtDao = require('../database/userMgmtDao');
-const nasPaths = require('../utils/nasPaths');
-const nasArchive = require('../services/nasArchive');
+const storagePaths = require('../utils/storagePaths');
+const archiveStorage = require('../services/archiveStorage');
 const archiveTemplates = require('../config/archiveTemplates');
 const { nowCN } = require('../utils/time');
 const localStorage = require('../services/localStorage');
@@ -51,7 +51,21 @@ const DOC_TYPE_LABELS = {
   cost_process: '造价咨询过程文件',
   cost_evaluation: '造价咨询工作履约评价表',
   cost_return_visit: '咨询工作回访记录',
-  cost_other_attach: '其它附件'
+  cost_other_attach: '其它附件',
+  // PPP咨询类（《业务档案归档管理办法》第五条）
+  consult_comparison_doc: '咨询比选文件',
+  consult_comparison_apply: '比选申请文件',
+  consult_comparison_notice: '比选公告',
+  consult_contract: '委托咨询合同',
+  consult_early_work: '前期工作及批复',
+  consult_process: '过程文件',
+  consult_report_record: '咨询报告编写记录表',
+  consult_report: '咨询报告',
+  consult_financial_model: '财务测算模型',
+  consult_report_approval: '咨询成果批复',
+  consult_ndrc_registration: '发改委入库信息',
+  consult_authorization: '授权文件（实施机构、政府出资人代表）',
+  consult_archive_stats: '公司项目资料归档统计表'
 };
 
 const MAX_ZIP_FILE_COUNT = 100;
@@ -92,7 +106,7 @@ function mapArchiveFile(file) {
     doc_type: file.doc_type,
     segment_no: file.segment_no || 0,
     status: file.status,
-    has_nas: nasPaths.hasStoredFile(file)
+    has_file: storagePaths.hasStoredFile(file)
   };
 }
 
@@ -231,7 +245,7 @@ function groupFilesIntoZipPackages(filesWithSize) {
 
 /**
  * 构建 ZIP 并返回 Buffer
- * @param {Array} files - 含 nas_path、file_name、doc_type 等
+ * @param {Array} files - 含 local_path、file_name、doc_type 等
  * @param {Map<string, Object>} archiveMap - `${projectId}_${segmentNo}` -> archive row
  * @param {Map<string, Buffer>} [bufferMap] - fileId -> 已读取内容
  * @returns {Promise<Buffer>}
@@ -304,7 +318,7 @@ async function buildZipBuffer(files, archiveMap, bufferMap) {
   };
 
   for (const file of files) {
-    if (!nasPaths.hasStoredFile(file) && !bufferMap?.has(file.id)) {
+    if (!storagePaths.hasStoredFile(file) && !bufferMap?.has(file.id)) {
       throw new Error(`文件「${file.file_name || file.id}」尚未存入存储，无法下载`);
     }
 
@@ -403,7 +417,7 @@ function formatZipDownloadName({ files = [], archiveMap = new Map(), packageInde
 }
 
 /**
- * 合并文件提取结果与表单数据，并校验 NAS 归档就绪状态
+ * 合并文件提取结果与表单数据，并校验归档就绪状态
  * @param {Object} project
  * @param {string} projectId
  * @param {import('express').Request} [req]
@@ -411,7 +425,10 @@ function formatZipDownloadName({ files = [], archiveMap = new Map(), packageInde
  */
 function prepareArchiveContext(project, projectId, req) {
   const files = dao.getFilesByProject(projectId);
-  const { globalExtracted, segmentExtractedMap } = nasPaths.buildExtractedMaps(files);
+  const { globalExtracted, segmentExtractedMap } = storagePaths.buildExtractedMaps(files);
+
+  // 模板判定需要分类 code，与 performArchive 保持一致（getProject 不含 category_code）
+  const projectForTemplate = dao.getProjectWithDepartment(projectId) || project;
 
   const existingMerged = dao.getMergedData(projectId);
   const existingFormData = (existingMerged && existingMerged.form_data)
@@ -428,8 +445,8 @@ function prepareArchiveContext(project, projectId, req) {
       ? existingMerged.segment_form_data
       : [];
   }
-  const readiness = nasPaths.validateArchiveNasReadiness(
-    project,
+  const readiness = storagePaths.validateArchiveReadiness(
+    projectForTemplate,
     files,
     finalFormData,
     segmentExtractedMap,
@@ -476,9 +493,14 @@ async function performArchive(projectId, req) {
   }
 
   const year = readiness.year;
-  // 新项目创建时已发号；历史草稿归档时再发号
+  // 新项目创建时已发号；历史草稿项目不再自动发号，必须由用户填写编号
   let projectNo = project.project_no || '';
   if (!projectNo) {
+    if (Number(project.is_legacy) === 1) {
+      const err = new Error('历史项目请先填写项目编号（可在复核页修改编号）');
+      err.statusCode = 400;
+      throw err;
+    }
     const projectNoYear = new Date().getFullYear().toString().slice(-2);
     const procurementType = project.procurement_type || 'G';
     projectNo = archiveDao.generateProjectNo(projectNoYear, procurementType);
@@ -498,7 +520,7 @@ async function performArchive(projectId, req) {
   };
 
   // 先将暂存文件搬迁到最终存储路径，并按模板创建标准子目录
-  await nasArchive.moveProjectFilesToFinalArchive(projectId, project, year, templateCode);
+  await archiveStorage.moveProjectFilesToFinalArchive(projectId, project, year, templateCode);
 
   // 写入系统项目编号；不覆盖招标文件编号 tenderDocNo
   finalFormData.projectNo = projectNo;
@@ -526,7 +548,7 @@ async function performArchive(projectId, req) {
       projectNo,
       templateCode,
       templateVersion,
-      archiveRef: nasPaths.relativeProjectDir({ ...archiveBase, segmentNo: 0 })
+      archiveRef: storagePaths.relativeProjectDir({ ...archiveBase, segmentNo: 0 })
     });
   } else {
     const segmentFormData = req.body.segmentFormData || [];
@@ -551,7 +573,7 @@ async function performArchive(projectId, req) {
       projectNo,
       templateCode,
       templateVersion,
-      archiveRefBuilder: (segmentNo) => nasPaths.relativeProjectDir({ ...archiveBase, segmentNo }),
+      archiveRefBuilder: (segmentNo) => storagePaths.relativeProjectDir({ ...archiveBase, segmentNo }),
       submittedBy: req.user.userid,
       submittedByName: req.user.name
     });
@@ -912,7 +934,7 @@ const files = dao.getFilesByProjectAndSegment(projectId, segmentNo).map(mapArchi
         return res.status(400).json({ error: '部分文件不存在' });
       }
 
-      const missingStored = files.filter((f) => !nasPaths.hasStoredFile(f));
+      const missingStored = files.filter((f) => !storagePaths.hasStoredFile(f));
       if (missingStored.length > 0) {
         return res.status(400).json({
           error: `以下文件尚未存入存储，无法下载：${missingStored.map((f) => f.file_name || f.id).join('、')}`
@@ -971,7 +993,7 @@ const archiveMap = buildArchiveMapForFiles(files);
         return res.status(400).json({ error: '部分文件不存在' });
       }
 
-      const missingStored = files.filter((f) => !nasPaths.hasStoredFile(f));
+      const missingStored = files.filter((f) => !storagePaths.hasStoredFile(f));
       if (missingStored.length > 0) {
         return res.status(400).json({
           error: `以下文件尚未存入存储，无法下载：${missingStored.map((f) => f.file_name || f.id).join('、')}`
@@ -1014,7 +1036,7 @@ const archiveMap = buildArchiveMapForFiles(files);
         return res.status(404).json({ error: '归档记录不存在' });
       }
 
-      await nasArchive.cleanupProjectStoredFiles(projectId);
+      await archiveStorage.cleanupProjectStoredFiles(projectId);
       archiveDao.removeArchive(projectId);
       dao.deleteProject(projectId);
 
@@ -1046,7 +1068,7 @@ const archiveMap = buildArchiveMapForFiles(files);
             continue;
           }
 
-          await nasArchive.cleanupProjectStoredFiles(projectId);
+          await archiveStorage.cleanupProjectStoredFiles(projectId);
           archiveDao.removeArchive(projectId);
           dao.deleteProject(projectId);
           results.success.push(projectId);

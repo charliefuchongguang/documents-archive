@@ -12,7 +12,7 @@
 const dao = require('../database/dao');
 const mineruService = require('./mineru');
 const localStorage = require('./localStorage');
-const nasPaths = require('../utils/nasPaths');
+const storagePaths = require('../utils/storagePaths');
 const fileTypes = require('../utils/fileTypes');
 const logger = require('../utils/logger');
 const config = require('../config');
@@ -94,7 +94,7 @@ class TaskQueue {
 
     if (!fs.existsSync(tempPath)) {
       // 临时文件已清理时，从本地暂存/归档副本回填，便于补转 MD
-      const stagingAbs = nasPaths.resolveLocalAbs(file.local_path);
+      const stagingAbs = storagePaths.resolveLocalAbs(file.local_path);
       if (stagingAbs && fs.existsSync(stagingAbs)) {
         if (!fs.existsSync(TEMP_DIR)) fs.mkdirSync(TEMP_DIR, { recursive: true });
         fs.copyFileSync(stagingAbs, tempPath);
@@ -149,9 +149,10 @@ class TaskQueue {
       logger.info('队列', `仅存储类型，跳过 MD 转换: ${file.file_name}`, { fileId, ext });
     }
 
-    // 步骤2：写入本地暂存（失败则任务失败；未归档不写 NAS）
-    const stagingRel = nasPaths.relativeStaging(file.project_id, file.file_name);
-    const stagingAbs = nasPaths.localStagingAbs(stagingRel);
+    // 步骤2：写入本地暂存（失败则任务失败）
+    // 文件名带 fileId 短后缀，避免长文件名截断后同名互相覆盖
+    const stagingRel = storagePaths.relativeStaging(file.project_id, file.file_name, file.id);
+    const stagingAbs = storagePaths.localStagingAbs(stagingRel);
     try {
       logger.info('队列', `准备写入本地暂存: ${stagingAbs}`, { fileId, fileName: file.file_name });
       localStorage.writeFile(stagingAbs, fileBuffer);
@@ -170,7 +171,6 @@ class TaskQueue {
       mineru_output_dir: mineruMetadata.outputDir || null,
       status: 'uploaded',
       local_path: stagingRel,
-      nas_path: null,
       error_msg: null
     });
 

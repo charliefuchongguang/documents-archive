@@ -25,6 +25,48 @@ const COST_DOC_TYPES = {
 
 const COST_DOC_TYPE_CODES = Object.keys(COST_DOC_TYPES);
 
+/**
+ * PPP咨询类归档文件类型
+ * 依据《业务档案归档管理办法》（2026-4修订）第五条「PPP咨询业务归档内容」
+ * 顺序与第五条一致；中标类文档参与 AI 摘录，其余归档材料仅存储（不转 MD、不提取）
+ * win_public / win_notice / evaluation / handover_list / other_attach 与招标类共用编码
+ */
+const CONSULT_DOC_TYPES = {
+  consult_comparison_doc: { label: '咨询比选文件', required: true },
+  consult_comparison_apply: { label: '比选申请文件', required: true, batchSelectable: false, storeOnly: true },
+  consult_comparison_notice: { label: '比选公告', required: true, batchSelectable: false, storeOnly: true },
+  win_public: { label: '中标公示', required: true },
+  win_notice: { label: '中标通知书', required: true },
+  consult_contract: { label: '委托咨询合同', required: true },
+  consult_early_work: { label: '前期工作及批复（如工可报告及批复等）', required: false },
+  consult_process: { label: '过程文件（咨询报告、汇报文件等）', required: true, batchSelectable: false, storeOnly: true },
+  consult_report_record: { label: '咨询报告编写记录表', required: true },
+  consult_report: { label: '咨询报告', required: true },
+  consult_financial_model: { label: '财务测算模型', required: true, batchSelectable: false, storeOnly: true },
+  evaluation: { label: '咨询服务履约评价表', required: true },
+  consult_report_approval: { label: '咨询成果批复', required: true, batchSelectable: false, storeOnly: true },
+  consult_ndrc_registration: { label: '发改委入库信息', required: true, batchSelectable: false, storeOnly: true },
+  handover_list: { label: '交接资料清单', required: true, batchSelectable: false, storeOnly: true },
+  consult_authorization: { label: '授权文件（实施机构、政府出资人代表）', required: false, batchSelectable: false, storeOnly: true },
+  consult_archive_stats: { label: '公司项目资料归档统计表', required: true, batchSelectable: false, storeOnly: true },
+  other_attach: { label: '其它附件', required: false, batchSelectable: false, storeOnly: true }
+};
+
+const CONSULT_DOC_TYPE_CODES = Object.keys(CONSULT_DOC_TYPES);
+
+/** 与招标类共用编码的类型（不作为「咨询专属类型」从招标类中剔除） */
+const SHARED_DOC_TYPE_CODES = ['win_public', 'win_notice', 'evaluation', 'handover_list', 'other_attach'];
+
+/** 咨询专属类型（招标代理项目不展示） */
+const CONSULT_ONLY_DOC_TYPE_CODES = CONSULT_DOC_TYPE_CODES.filter(
+  (code) => !SHARED_DOC_TYPE_CODES.includes(code)
+);
+
+/** 咨询专属类型定义（仅用于「编码→中文名」映射） */
+const CONSULT_ONLY_DOC_TYPES = Object.fromEntries(
+  Object.entries(CONSULT_DOC_TYPES).filter(([code]) => !SHARED_DOC_TYPE_CODES.includes(code))
+);
+
 /** 造价项目统计表 A–P 列对应字段（Q 列及以后不使用） */
 const COST_FIELD_KEYS = [
   'projectNo',
@@ -81,7 +123,7 @@ window.Utils = {
   },
 
   /**
-   * 中国省级行政区（所属地域下拉；NAS 最终路径一级目录）
+   * 中国省级行政区（所属地域下拉；归档路径一级目录）
    */
   PROVINCES: [
     '北京市','上海市','天津市','重庆市',
@@ -112,16 +154,21 @@ window.Utils = {
     bid_eval_report: { label: '评标报告', required: true, batchSelectable: false, storeOnly: true },
     handover_list: { label: '交接清单', required: false, batchSelectable: false, storeOnly: true },
     // 2026-10-18: 招标项目固定文件夹结构引入的类型，整类仅存（不转 MD、不提取）
-    approval: { label: '批复', required: false, batchSelectable: false, storeOnly: true },
+    // 2026-12-09: 批复改为必传（工可/初步设计/施工图审批），确实没有的上传说明文件兜底
+    approval: { label: '批复（工可/初步设计/施工图审批）', required: true, batchSelectable: false, storeOnly: true },
     prequal_notice: { label: '资格预审公告', required: false, batchSelectable: false, storeOnly: true },
     prequal_doc: { label: '资格预审文件', required: false, batchSelectable: false, storeOnly: true },
     prequal_review: { label: '评审报告（资格预审）', required: false, batchSelectable: false, storeOnly: true },
     other_attach: { label: '其它附件', required: false, batchSelectable: false, storeOnly: true },
-    ...COST_DOC_TYPES
+    ...COST_DOC_TYPES,
+    // 咨询专属类型（仅用于编码→中文名映射；招标项目按分类过滤后不展示）
+    ...CONSULT_ONLY_DOC_TYPES
   },
 
   COST_DOC_TYPES,
   COST_DOC_TYPE_CODES,
+  CONSULT_DOC_TYPES,
+  CONSULT_DOC_TYPE_CODES,
   COST_FIELD_KEYS,
   COST_FIELD_LABELS,
 
@@ -141,10 +188,16 @@ window.Utils = {
         Object.entries(all).filter(([code]) => costKeys.has(code))
       );
     }
+    if (categoryCode === 'consult') {
+      // PPP咨询：严格按《归档管理办法》第五条目录顺序返回
+      return { ...CONSULT_DOC_TYPES };
+    }
     const tenderOnly = new Set(this.TENDER_ONLY_DOC_TYPES || []);
+    const consultOnly = new Set(CONSULT_ONLY_DOC_TYPE_CODES);
     return Object.fromEntries(
       Object.entries(all).filter(([code]) => {
         if (costKeys.has(code)) return false;
+        if (consultOnly.has(code)) return false;
         if (categoryCode !== 'tender' && tenderOnly.has(code)) return false;
         return true;
       })
@@ -154,6 +207,28 @@ window.Utils = {
   /**
    * 「从文件夹导入」核心必传类型（缺失仅高亮提示，不阻断）
    * 与 DOC_TYPES.required 解耦，避免影响逐类上传/复核流程
+   * @param {'tender'|'consult'|'cost'} [categoryCode]
+   * @returns {string[]}
+   */
+  getFolderImportRequired(categoryCode) {
+    if (categoryCode === 'consult') {
+      return [
+        'consult_comparison_doc',
+        'consult_comparison_apply',
+        'consult_comparison_notice',
+        'consult_contract',
+        'consult_report',
+        'win_notice'
+      ];
+    }
+    if (categoryCode === 'cost') {
+      return ['cost_contract', 'cost_result', 'cost_process', 'cost_evaluation'];
+    }
+    return this.FOLDER_IMPORT_REQUIRED;
+  },
+
+  /**
+   * 「从文件夹导入」核心必传类型（招标代理默认口径，兼容旧调用）
    */
   FOLDER_IMPORT_REQUIRED: [
     'contract',
@@ -201,7 +276,16 @@ window.Utils = {
       'cost_application',
       'cost_implementation',
       'cost_task_book',
-      'cost_other_attach'
+      'cost_other_attach',
+      // 咨询类：咨询报告/编写记录表/前期工作及批复/比选文件/中标类可提取，其余仅存储
+      'consult_comparison_apply',
+      'consult_comparison_notice',
+      'consult_process',
+      'consult_financial_model',
+      'consult_report_approval',
+      'consult_ndrc_registration',
+      'consult_authorization',
+      'consult_archive_stats'
     ],
     get ALLOWED_EXTS() {
       return [...this.MINERU_EXTS, ...this.TEXT_EXTS, ...this.STORE_ONLY_EXTS];
@@ -318,6 +402,8 @@ window.Utils = {
     // 造价咨询项目专用：统计表 A–P 中的 E/F 列
     { key: 'costServiceContent', label: '造价咨询内容', group: 'basic', type: 'text', required: false, costOnly: true },
     { key: 'costAmount', label: '造价金额（万元）', group: 'basic', type: 'number', required: false, costOnly: true },
+    // 咨询（PPP）项目专用
+    { key: 'consultServiceContent', label: '咨询内容', group: 'basic', type: 'text', required: false, consultOnly: true },
     { key: 'tenderType', label: '招标类型/招标内容', group: 'tender', type: 'enum', enumKey: 'tenderType', required: false },
     { key: 'tenderMethod', label: '招标/采购方式', group: 'tender', type: 'enum', enumKey: 'tenderMethod', required: false },
     { key: 'announceDate', label: '公告时间', group: 'tender', type: 'date', required: false },
@@ -330,12 +416,12 @@ window.Utils = {
     { key: 'totalInvestment', label: '项目总投资（万元）', group: 'overview', type: 'number', required: false },
     { key: 'projectOverview', label: '项目概况', group: 'overview', type: 'textarea', required: false },
     { key: 'contractName', label: '合同名称', group: 'contract', type: 'text', required: false },
-    // 造价咨询项目专用：统计表 L 列
-    { key: 'clientUnit', label: '委托单位', group: 'contract', type: 'text', required: false, costOnly: true },
+    // 造价咨询项目专用：统计表 L 列（咨询项目同样展示「委托单位」）
+    { key: 'clientUnit', label: '委托单位', group: 'contract', type: 'text', required: false, costOnly: true, alsoConsult: true },
     { key: 'entrustDate', label: '委托时间', group: 'contract', type: 'partialDate', required: false },
     { key: 'entrustAmount', label: '委托金额(万元)', group: 'contract', type: 'number', required: false },
-    // 造价咨询项目专用：合同价款（万元）
-    { key: 'contractAmount', label: '合同金额（万元）', group: 'contract', type: 'number', required: false, costOnly: true },
+    // 造价咨询项目专用：合同价款（万元）；咨询项目同样展示「合同金额」
+    { key: 'contractAmount', label: '合同金额（万元）', group: 'contract', type: 'number', required: false, costOnly: true, alsoConsult: true },
     { key: 'projectManager', label: '项目负责人', group: 'contract', type: 'text', required: false },
     { key: 'techManager', label: '技术负责人', group: 'contract', type: 'text', required: false },
     { key: 'otherMembers', label: '其他参与人员', group: 'contract', type: 'text', required: false },
@@ -343,7 +429,9 @@ window.Utils = {
     { key: 'winUnit', label: '中标单位', group: 'result', type: 'text', required: false },
     { key: 'winAmount', label: '中标金额（万元）', group: 'result', type: 'number', required: false },
     { key: 'winNoticeDate', label: '中标通知书时间', group: 'result', type: 'date', required: true },
-    { key: 'sealUnit', label: '中标通知书盖章单位', group: 'result', type: 'enum', enumKey: 'sealUnit', required: false },
+    { key: 'sealUnit', label: '中标通知书盖章单位', group: 'result', type: 'enum', enumKey: 'sealUnit', required: false, allowCreate: true },
+    // 咨询（PPP）项目专用：成果文件日期
+    { key: 'deliverableDate', label: '成果文件日期', group: 'result', type: 'partialDate', required: false, consultOnly: true },
     // 2026-10-25: 履约评价独立区块，字段按标段填写；招标人/联系人优先取履约评价，无则取招标文件
     { key: 'evalDate', label: '评价书出具时间', group: 'evaluation', type: 'partialDate', required: false },
     { key: 'tenderUnit', label: '招标人', group: 'evaluation', type: 'text', required: false },
@@ -541,6 +629,90 @@ window.Utils = {
     }
 
     return 0;
+  },
+
+  /**
+   * 解析标段名称中的序号（第一标段 / 1标段 / 标段三 / 第①标段 / HPZLSG1标段）
+   * @param {string} name
+   * @returns {number|null} 1-based 序号，无法识别返回 null
+   */
+  parseSegmentOrdinal(name) {
+    const s = String(name || '').trim();
+    if (!s) return null;
+
+    const cnDigit = {
+      '零': 0, '〇': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5,
+      '六': 6, '七': 7, '八': 8, '九': 9,
+      '①': 1, '②': 2, '③': 3, '④': 4, '⑤': 5,
+      '⑥': 6, '⑦': 7, '⑧': 8, '⑨': 9, '⑩': 10,
+      '壹': 1, '贰': 2, '叁': 3, '肆': 4, '伍': 5,
+      '陆': 6, '柒': 7, '捌': 8, '玖': 9
+    };
+    const toNumber = (raw) => {
+      const text = String(raw || '');
+      if (!text) return null;
+      if (/^\d+$/.test(text)) return parseInt(text, 10);
+      // 中文数字（支持 十 / 十一 / 二十三）
+      let total = 0;
+      let current = 0;
+      let hasTen = false;
+      for (const ch of text) {
+        if (ch === '十') {
+          hasTen = true;
+          total += (current || 1) * 10;
+          current = 0;
+          continue;
+        }
+        const v = cnDigit[ch];
+        if (v === undefined) return null;
+        current = v;
+      }
+      if (hasTen) return total + current;
+      return text.length === 1 ? current : null;
+    };
+
+    const patterns = [
+      /第\s*([一二三四五六七八九十零〇①-⑩壹贰叁肆伍陆柒捌玖\d]+)\s*标段/,
+      /^([一二三四五六七八九十零〇①-⑩壹贰叁肆伍陆柒捌玖\d]+)\s*标段/,
+      /标段\s*([一二三四五六七八九十零〇①-⑩壹贰叁肆伍陆柒捌玖\d]+)/
+    ];
+    for (const re of patterns) {
+      const m = s.match(re);
+      if (m) {
+        const n = toNumber(m[1]);
+        if (n && n > 0) return n;
+      }
+    }
+    // 兜底：名称中最后一个数字（如「第HPZLSG1标段」→ 1）
+    const nums = s.match(/\d+/g);
+    if (nums && nums.length > 0) {
+      const n = parseInt(nums[nums.length - 1], 10);
+      if (n > 0) return n;
+    }
+    return null;
+  },
+
+  /**
+   * 按标段名称中的序号排序（稳定性排序：无序号排最后且保持原顺序）
+   * @param {Array<{name?: string}>} segments
+   * @returns {Array<{name?: string}>}
+   */
+  sortSegmentsByOrdinal(segments) {
+    const list = Array.isArray(segments) ? segments : [];
+    return list
+      .map((seg, index) => ({
+        seg,
+        index,
+        ordinal: this.parseSegmentOrdinal(seg && seg.name)
+      }))
+      .sort((a, b) => {
+        if (a.ordinal == null && b.ordinal == null) return a.index - b.index;
+        if (a.ordinal == null) return 1;
+        if (b.ordinal == null) return -1;
+        if (a.ordinal !== b.ordinal) return a.ordinal - b.ordinal;
+        return a.index - b.index;
+      })
+      .map((item) => item.seg);
   },
 
   /**

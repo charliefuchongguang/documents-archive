@@ -19,8 +19,6 @@ const ElMessageBox = ElementPlus.ElMessageBox;
  *   #/projects/:cat → { name: 'home', params: { category } }（tender|consult|cost，兼容旧链接）
  *   #/project/:id   → { name: 'project', params: { id } }
  *   #/review/:id    → { name: 'review', params: { id } }
- *   #/master-projects     → { name: 'master-projects' }
- *   #/master-projects/:id → { name: 'master-project', params: { id } }
  *   #/admin-archives → { name: 'admin-archives', params: {} }
  *   #/admin-contracts → { name: 'admin-contracts', params: {} }
  *   #/admin-users   → { name: 'admin-users', params: {} }
@@ -40,17 +38,6 @@ function parseRoute() {
   const reviewMatch = path.match(/^\/review\/([^/]+)$/);
   if (reviewMatch) {
     return { path, name: 'review', params: { id: reviewMatch[1] } };
-  }
-
-  // 匹配 /master-projects/:id
-  const masterMatch = path.match(/^\/master-projects\/([^/]+)$/);
-  if (masterMatch) {
-    return { path, name: 'master-project', params: { id: masterMatch[1] } };
-  }
-
-  // 匹配 /master-projects
-  if (path === '/master-projects') {
-    return { path, name: 'master-projects', params: {} };
   }
 
   // 匹配 /admin-archives
@@ -261,17 +248,6 @@ const app = Vue.createApp({
           :current-user="currentUser"
           @open-settings="openSettings"
         />
-        <master-project-list-page
-          v-else-if="currentPage === 'master-projects'"
-          :current-user="currentUser"
-          @open-settings="openSettings"
-        />
-        <master-project-detail-page
-          v-else-if="currentPage === 'master-project'"
-          :master-project-id="currentRoute.params.id"
-          :current-user="currentUser"
-          @open-settings="openSettings"
-        />
         <admin-archive-page
           v-else-if="currentPage === 'admin-archives'"
           :current-user="currentUser"
@@ -376,10 +352,8 @@ app.component('app-shell', {
         workbench: '工作台',
         project: '归档项目详情',
         review: '复核并确认信息',
-        'master-projects': '工程项目',
-        'master-project': '工程项目详情',
         'admin-archives': '归档记录',
-        'admin-contracts': '合同台账',
+        'admin-contracts': '合同',
         'admin-users': '用户管理'
       };
       return map[name] || '档案归档助手';
@@ -440,15 +414,13 @@ app.component('app-shell', {
           <div class="shell-nav-group">业务</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('home') }" role="button" tabindex="0"
                @click="go('#/projects')" @keydown.enter="go('#/projects')">归档项目</div>
+          <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-contracts') }" role="button" tabindex="0"
+               @click="go('#/admin-contracts')" @keydown.enter="go('#/admin-contracts')">合同</div>
           <div v-if="isAdmin" class="shell-nav-item" :class="{ 'is-active': navActive('admin-archives') }" role="button" tabindex="0"
                @click="go('#/admin-archives')" @keydown.enter="go('#/admin-archives')">归档记录</div>
 
           <div class="shell-nav-group">管理</div>
-          <div class="shell-nav-item" :class="{ 'is-active': navActive('master-projects') || navActive('master-project') }" role="button" tabindex="0"
-               @click="go('#/master-projects')" @keydown.enter="go('#/master-projects')">工程项目</div>
           <template v-if="isAdmin">
-            <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-contracts') }" role="button" tabindex="0"
-                 @click="go('#/admin-contracts')" @keydown.enter="go('#/admin-contracts')">合同台账</div>
             <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-users') }" role="button" tabindex="0"
                  @click="go('#/admin-users')" @keydown.enter="go('#/admin-users')">用户管理</div>
           </template>
@@ -486,244 +458,22 @@ app.component('app-shell', {
 });
 
 // ============================================
-// 工程项目选择器（输入即搜 + 就地新建）
-// ============================================
-
-app.component('master-project-picker', {
-  props: {
-    modelValue: { type: Object, default: null },
-    placeholder: { type: String, default: '搜索工程项目名称 / 建设单位 / 编号' },
-    allowNone: { type: Boolean, default: true },
-    noneText: { type: String, default: '暂不归属' }
-  },
-  emits: ['update:modelValue'],
-  data() {
-    return {
-      keyword: '',
-      open: false,
-      loading: false,
-      results: [],
-      creating: false,
-      creatingSaving: false,
-      newForm: { name: '', ownerName: '', projectNo: '' },
-      searchTimer: null
-    };
-  },
-  computed: {
-    selected() {
-      return this.modelValue || null;
-    }
-  },
-  watch: {
-    modelValue: {
-      immediate: true,
-      handler(val) {
-        this.keyword = val ? (val.name || '') : '';
-      }
-    }
-  },
-  mounted() {
-    this._onDocClick = (event) => {
-      if (!this.$refs.root) return;
-      if (!this.$refs.root.contains(event.target)) {
-        this.open = false;
-      }
-    };
-    document.addEventListener('mousedown', this._onDocClick);
-  },
-  beforeUnmount() {
-    if (this._onDocClick) document.removeEventListener('mousedown', this._onDocClick);
-    if (this.searchTimer) clearTimeout(this.searchTimer);
-  },
-  methods: {
-    onFocus() {
-      this.open = true;
-      this.doSearch();
-    },
-    openPicker() {
-      this.open = true;
-      this.$nextTick(() => this.doSearch());
-    },
-    onInput() {
-      this.open = true;
-      if (this.selected) this.$emit('update:modelValue', null);
-      if (this.searchTimer) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => this.doSearch(), 300);
-    },
-    async doSearch() {
-      const q = String(this.keyword || '').trim();
-      if (!q) {
-        this.results = [];
-        return;
-      }
-      this.loading = true;
-      try {
-        const res = await API.searchMasterProjects(q, 5);
-        this.results = res.items || [];
-      } catch (error) {
-        this.results = [];
-      }
-      this.loading = false;
-    },
-    select(item) {
-      this.keyword = item.name || '';
-      this.results = [];
-      this.open = false;
-      this.creating = false;
-      this.$emit('update:modelValue', {
-        id: item.id,
-        name: item.name,
-        ownerName: item.ownerName || '',
-        projectNo: item.projectNo || '',
-        archiveCount: item.archiveCount || 0
-      });
-    },
-    clearSelection() {
-      this.keyword = '';
-      this.results = [];
-      this.open = false;
-      this.creating = false;
-      this.$emit('update:modelValue', null);
-    },
-    startCreate() {
-      this.newForm = {
-        name: String(this.keyword || '').trim(),
-        ownerName: '',
-        projectNo: ''
-      };
-      this.creating = true;
-      this.open = false;
-    },
-    backToSearch() {
-      this.creating = false;
-      this.open = true;
-      this.doSearch();
-    },
-    async submitCreate() {
-      const name = String(this.newForm.name || '').trim();
-      if (!name) {
-        ElMessage.warning('请输入工程项目名称');
-        return;
-      }
-      this.creatingSaving = true;
-      try {
-        const created = await API.createMasterProject({
-          name,
-          ownerName: String(this.newForm.ownerName || '').trim(),
-          projectNo: String(this.newForm.projectNo || '').trim()
-        });
-        ElMessage.success('工程项目已创建并选中');
-        this.select(created);
-      } catch (error) {
-        ElMessage.error(error.message || '创建工程项目失败');
-      }
-      this.creatingSaving = false;
-    }
-  },
-  template: `
-    <div class="mp-picker" ref="root">
-      <div v-if="selected && !open" class="mp-selected">
-        <span class="mp-selected-name">{{ selected.name }}</span>
-        <span v-if="selected.ownerName" class="mp-selected-owner">{{ selected.ownerName }}</span>
-        <button type="button" class="mp-link" @click="openPicker">更换</button>
-        <button type="button" class="mp-link" @click="clearSelection">暂不归属</button>
-      </div>
-
-      <el-input
-        v-else
-        v-model="keyword"
-        :placeholder="placeholder"
-        clearable
-        @focus="onFocus"
-        @input="onInput"
-        @clear="clearSelection"
-      />
-
-      <div v-if="open && !creating" class="mp-panel">
-        <div class="mp-panel-hd">
-          <span v-if="loading">搜索中...</span>
-          <span v-else-if="keyword && results.length">匹配到 {{ results.length }} 个工程项目</span>
-          <span v-else-if="keyword">未匹配到工程项目</span>
-          <span v-else>输入关键词搜索工程项目</span>
-        </div>
-        <div v-if="loading" class="mp-loading">正在搜索...</div>
-        <template v-else>
-          <div
-            v-for="item in results"
-            :key="item.id"
-            class="mp-hit"
-            @click="select(item)"
-          >
-            <div class="mp-hit-info">
-              <div class="mp-hit-name">{{ item.name }}</div>
-              <div class="mp-hit-meta">
-                <span>{{ item.ownerName || '未填建设单位' }}</span>
-                <span>已有归档 {{ item.archiveCount || 0 }}</span>
-                <span v-if="item.projectNo">编号 {{ item.projectNo }}</span>
-              </div>
-            </div>
-            <el-button size="small">选择</el-button>
-          </div>
-          <div class="mp-new" @click="startCreate">
-            <span class="mp-plus">+</span>
-            新建工程项目「{{ keyword || '未命名' }}」
-          </div>
-          <div v-if="allowNone" class="mp-none">
-            <a href="javascript:;" @click="clearSelection">{{ noneText }}</a>
-            <span>不归属的归档不计入工程汇总，之后可在列表里补</span>
-          </div>
-        </template>
-      </div>
-
-      <div v-if="creating" class="mp-inline-new">
-        <div class="mp-inline-hd">
-          <b>新建工程项目</b>
-          <span>业主的立项工程，仅用于归档分组</span>
-        </div>
-        <div class="mp-inline-bd">
-          <div class="mp-field">
-            <label>工程项目名称 <i>*</i></label>
-            <el-input v-model="newForm.name" placeholder="如 G8517 屏山至兴义国家高速公路" />
-          </div>
-          <div class="mp-field-row">
-            <div class="mp-field">
-              <label>建设单位</label>
-              <el-input v-model="newForm.ownerName" placeholder="选填" />
-            </div>
-            <div class="mp-field">
-              <label>工程项目编号</label>
-              <el-input v-model="newForm.projectNo" placeholder="留空自动生成" />
-            </div>
-          </div>
-        </div>
-        <div class="mp-inline-ft">
-          <span class="mp-inline-hint">保存后自动选中，无需返回搜索</span>
-          <el-button size="small" @click="backToSearch">返回搜索</el-button>
-          <el-button size="small" type="primary" :loading="creatingSaving" @click="submitCreate">创建并选中</el-button>
-        </div>
-      </div>
-    </div>
-  `
-});
-
-// ============================================
-// 新建归档项目弹窗（服务类型 + 名称 + 所属工程项目）
+// 新建归档项目弹窗（服务类型 + 名称）
 // ============================================
 
 app.component('archive-project-create-dialog', {
   props: {
     visible: { type: Boolean, default: false },
     defaultCategory: { type: String, default: 'tender' },
-    presetMasterProject: { type: Object, default: null },
     title: { type: String, default: '新建归档项目' }
   },
   emits: ['update:visible', 'created'],
   data() {
     return {
       categoryCode: 'tender',
+      isLegacy: false,
       projectName: '',
       projectNo: '',
-      masterProject: null,
       submitting: false,
       categoryOptions: [
         { code: 'tender', label: '招标代理', desc: '招标文件、中标通知书' },
@@ -740,9 +490,9 @@ app.component('archive-project-create-dialog', {
   methods: {
     resetForm() {
       this.categoryCode = this.defaultCategory || 'tender';
+      this.isLegacy = false;
       this.projectName = '';
       this.projectNo = '';
-      this.masterProject = this.presetMasterProject ? { ...this.presetMasterProject } : null;
       this.submitting = false;
     },
     close() {
@@ -763,8 +513,8 @@ app.component('archive-project-create-dialog', {
       this.submitting = true;
       try {
         const projectId = await DB.createProject(name, this.categoryCode, {
-          masterProjectId: this.masterProject ? this.masterProject.id : '',
-          projectNo
+          projectNo,
+          isLegacy: this.categoryCode === 'cost' ? false : this.isLegacy
         });
         this.$emit('created', projectId);
         this.$emit('update:visible', false);
@@ -801,6 +551,33 @@ app.component('archive-project-create-dialog', {
           </div>
         </div>
 
+        <div v-if="categoryCode !== 'cost'" class="create-field">
+          <div class="create-label"><i>*</i>归档来源</div>
+          <div class="create-service-cards">
+            <button
+              type="button"
+              class="create-service-card"
+              :class="{ on: !isLegacy }"
+              @click="isLegacy = false"
+            >
+              <b>新建项目</b>
+              <span>系统按规则自动生成项目编号</span>
+            </button>
+            <button
+              type="button"
+              class="create-service-card"
+              :class="{ on: isLegacy }"
+              @click="isLegacy = true"
+            >
+              <b>历史项目</b>
+              <span>编号从文档摘录，可自行修改</span>
+            </button>
+          </div>
+          <div v-if="isLegacy" class="create-hint">
+            历史项目创建时不发号；上传文档后自动摘录项目编号，可在复核页修改。
+          </div>
+        </div>
+
         <div class="create-field">
           <div class="create-label"><i>*</i>归档项目名称</div>
           <el-input v-model="projectName" placeholder="如 施工监理招标" maxlength="200" show-word-limit />
@@ -811,14 +588,6 @@ app.component('archive-project-create-dialog', {
           <el-input v-model="projectNo" placeholder="如 ZCC-Z26-BXJ-001" maxlength="60" show-word-limit />
           <div class="create-hint">
             试运行期造价编号由人工填写，也可创建后在详情页或复核页补填；归档后锁定。
-          </div>
-        </div>
-
-        <div class="create-field">
-          <div class="create-label">所属工程项目 <span class="create-optional">选填</span></div>
-          <master-project-picker v-model="masterProject" />
-          <div class="create-hint">
-            归属后可在工程项目页汇总查看；暂不归属也可以正常归档，之后能在列表里补。
           </div>
         </div>
       </div>
@@ -1333,7 +1102,6 @@ app.component('home-page', {
       projectPageSize: 20,
       projectStats: { inProgress: 0, pendingReview: 0, reviewRejected: 0, pendingPaper: 0, archived: 0 },
       categoryCounts: { all: 0, tender: 0, cost: 0, consult: 0 },
-      unassignedCount: 0,
       categoryTab: '',
 
       searchText: '',
@@ -1341,7 +1109,6 @@ app.component('home-page', {
       filterStatusList: [],
       filterYearList: [],
       filterOwnerList: [],
-      filterMasterProjectId: '',
       knownOwners: [],
 
       showAdvancedFilters: false,
@@ -1359,17 +1126,11 @@ app.component('home-page', {
       mileageMin: '',
       mileageMax: '',
 
-      masterProjectOptions: [],
       searchDebounceTimer: null,
       _homeMounted: false,
 
       showCreateDialog: false,
-      createCategoryCode: 'tender',
-
-      showAssignDialog: false,
-      assignTarget: null,
-      assignMasterProject: null,
-      assigning: false
+      createCategoryCode: 'tender'
     };
   },
   computed: {
@@ -1420,7 +1181,6 @@ app.component('home-page', {
         || this.filterStatusList.length > 0
         || this.filterYearList.length > 0
         || this.filterOwnerList.length > 0
-        || this.filterMasterProjectId
         || this.advancedFilterCount > 0);
     },
     tenderTypeFilterOptions() { return Utils.ENUMS.tenderType || []; },
@@ -1439,7 +1199,7 @@ app.component('home-page', {
   },
   async mounted() {
     this.categoryTab = this.category || '';
-    await Promise.all([this.loadProjects(), this.loadMasterProjectOptions()]);
+    await this.loadProjects();
     this._homeMounted = true;
   },
   methods: {
@@ -1476,11 +1236,6 @@ app.component('home-page', {
       if (row.region) parts.push(row.region);
       return parts.join(' · ');
     },
-    canChangeMaster(project) {
-      if (!project || !this.currentUser) return false;
-      if (this.isAdmin) return true;
-      return project.createdBy === this.currentUser.id;
-    },
     canDeleteProject(project) {
       if (!project) return false;
       if (project.status === 'pending_review' || project.status === 'pending_paper') return false;
@@ -1489,14 +1244,6 @@ app.component('home-page', {
     },
     goDetail(project) {
       this.navigateTo('#/project/' + project.projectId);
-    },
-    async loadMasterProjectOptions() {
-      try {
-        const res = await API.listMasterProjects({ page: 1, pageSize: 500 });
-        this.masterProjectOptions = res.items || [];
-      } catch (error) {
-        this.masterProjectOptions = [];
-      }
     },
     async loadProjects() {
       this.loading = true;
@@ -1513,7 +1260,6 @@ app.component('home-page', {
           industries: this.filterIndustryList,
           years: this.filterYearList,
           ownerNames: this.filterOwnerList,
-          masterProjectId: this.filterMasterProjectId,
           page: this.projectPage,
           pageSize: this.projectPageSize,
           dateField: this.dateField,
@@ -1530,7 +1276,6 @@ app.component('home-page', {
         this.projectPage = result.page || this.projectPage;
         this.projectStats = result.stats || this.projectStats;
         this.categoryCounts = result.categoryCounts || this.categoryCounts;
-        this.unassignedCount = result.unassignedCount || 0;
         const owners = new Set(this.knownOwners);
         for (const p of this.projects) {
           if (p.createdByName) owners.add(p.createdByName);
@@ -1558,17 +1303,11 @@ app.component('home-page', {
         this.loadProjects();
       }, 300);
     },
-    showUnassigned() {
-      this.filterMasterProjectId = 'unassigned';
-      this.projectPage = 1;
-      this.loadProjects();
-    },
     resetFilters() {
       this.searchText = '';
       this.filterStatusList = [];
       this.filterYearList = [];
       this.filterOwnerList = [];
-      this.filterMasterProjectId = '';
       this.filterRegionList = [];
       this.filterTenderTypeList = [];
       this.filterProjectTypeList = [];
@@ -1592,41 +1331,7 @@ app.component('home-page', {
       this.showCreateDialog = true;
     },
     async onProjectCreated(projectId) {
-      await this.loadMasterProjectOptions();
       this.navigateTo('#/project/' + projectId);
-    },
-    openAssignDialog(project) {
-      if (!this.canChangeMaster(project)) {
-        ElMessage.warning('仅创建人或管理员可修改工程归属');
-        return;
-      }
-      this.assignTarget = project;
-      this.assignMasterProject = project.masterProjectId
-        ? {
-            id: project.masterProjectId,
-            name: project.masterProjectName,
-            ownerName: project.masterProjectOwnerName || project.ownerNameSnapshot || '',
-            projectNo: project.masterProjectNo || ''
-          }
-        : null;
-      this.showAssignDialog = true;
-    },
-    async submitAssign() {
-      if (!this.assignTarget) return;
-      this.assigning = true;
-      try {
-        await DB.changeProjectMasterProject(
-          this.assignTarget.projectId,
-          this.assignMasterProject ? this.assignMasterProject.id : null,
-          this.assignMasterProject ? (this.assignMasterProject.ownerName || '') : ''
-        );
-        this.showAssignDialog = false;
-        ElMessage.success('工程归属已更新');
-        await this.loadProjects();
-      } catch (error) {
-        ElMessage.error(error.message || '更新归属失败');
-      }
-      this.assigning = false;
     },
     async deleteProject(project) {
       try {
@@ -1649,11 +1354,6 @@ app.component('home-page', {
   },
   template: `
     <div class="page-container ap-page" v-loading="loading">
-      <div v-if="unassignedCount > 0" class="ap-banner">
-        <span>有 <b>{{ unassignedCount }} 个归档项目</b>未归属工程项目，不计入任何工程汇总。</span>
-        <el-button size="small" @click="showUnassigned">去归属</el-button>
-      </div>
-
       <div class="ap-tabs">
         <button
           v-for="tab in categoryTabs"
@@ -1685,10 +1385,6 @@ app.component('home-page', {
           </el-select>
           <el-select v-model="filterOwnerList" multiple collapse-tags collapse-tags-tooltip clearable filterable placeholder="负责人" style="width: 150px;" @change="onFilterChange">
             <el-option v-for="o in ownerOptions" :key="o" :label="o" :value="o" />
-          </el-select>
-          <el-select v-model="filterMasterProjectId" clearable filterable placeholder="所属工程项目" style="width: 220px;" @change="onFilterChange">
-            <el-option label="未归属" value="unassigned" />
-            <el-option v-for="m in masterProjectOptions" :key="m.id" :label="m.name" :value="m.id" />
           </el-select>
         </div>
         <div class="ap-actions">
@@ -1753,7 +1449,7 @@ app.component('home-page', {
         <el-table :data="projects" style="width: 100%;" row-key="projectId">
           <el-table-column label="归档项目" min-width="230">
             <template #default="{ row }">
-              <div class="ap-name" @click="goDetail(row)">{{ row.projectName }}</div>
+              <div class="ap-name" :class="{ 'ap-name--auto': !row.isLegacy }" @click="goDetail(row)">{{ row.projectName }}</div>
               <div v-if="projectSub(row)" class="ap-sub">{{ projectSub(row) }}</div>
             </template>
           </el-table-column>
@@ -1762,12 +1458,6 @@ app.component('home-page', {
           </el-table-column>
           <el-table-column label="类型" width="105">
             <template #default="{ row }"><span class="ap-chip ap-chip--cat">{{ row.categoryName || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="所属工程项目" min-width="210">
-            <template #default="{ row }">
-              <span v-if="row.masterProjectName" class="ap-master-name">{{ row.masterProjectName }}</span>
-              <span v-else class="ap-unassigned">未归属</span>
-            </template>
           </el-table-column>
           <el-table-column label="归档状态" width="112">
             <template #default="{ row }"><span :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span></template>
@@ -1782,7 +1472,6 @@ app.component('home-page', {
             <template #default="{ row }">
               <div class="table-actions">
                 <el-button text type="primary" @click="goDetail(row)">进入归档</el-button>
-                <el-button v-if="!row.masterProjectId && canChangeMaster(row)" text @click="openAssignDialog(row)">归入工程</el-button>
                 <el-button v-if="canDeleteProject(row)" text type="danger" @click="deleteProject(row)">删除</el-button>
               </div>
             </template>
@@ -1809,15 +1498,6 @@ app.component('home-page', {
         :default-category="createCategoryCode"
         @created="onProjectCreated"
       />
-
-      <el-dialog v-model="showAssignDialog" title="归入工程项目" width="520px" destroy-on-close>
-        <div v-if="assignTarget" class="ap-assign-target">{{ assignTarget.projectName }}</div>
-        <master-project-picker v-model="assignMasterProject" />
-        <template #footer>
-          <el-button @click="showAssignDialog = false">取消</el-button>
-          <el-button type="primary" :loading="assigning" @click="submitAssign">确定</el-button>
-        </template>
-      </el-dialog>
     </div>
   `
 });
@@ -1849,11 +1529,14 @@ app.component('project-page', {
       archiveTemplateSaving: false,
       procurementType: 'G',   // 采购内容类型：G=工程, H=货物, F=服务（默认工程）
       region: '',             // 所属地域（省份）
+      // ---- 关联框架合同（弱关联，仅溯源参考，不参与统计）----
+      linkedContracts: [],
+      contractOptions: [],
+      contractSearchLoading: false,
+      contractSearchAll: false,   // false=只搜框架合同，true=搜全部合同
+      contractLinkSaving: false,
       selectedDocTypes: {},   // { docType: boolean } 一键提取勾选状态
       batchExtracting: false,  // 一键提取进行中
-      showMasterDialog: false,
-      masterSelection: null,
-      masterSaving: false,
       paperReviewComment: '',
       paperSubmitting: false,
       // ---- 导入方式选择 / 从文件夹导入 ----
@@ -2120,6 +1803,7 @@ app.component('project-page', {
     projectNoDisplay() {
       if (this.project && this.project.projectNo) return this.project.projectNo;
       if (this.project && (this.project.categoryCode || '') === 'cost') return '待填写';
+      if (this.project && this.project.isLegacy) return '待填写（文档摘录后可在复核页修改）';
       return '（历史项目，归档时分配）';
     },
     /**
@@ -2248,7 +1932,11 @@ app.component('project-page', {
         if (it.docType) assigned.add(it.docType);
         (it.folderDocTypes || []).forEach((dt) => assigned.add(dt));
       });
-      return Utils.FOLDER_IMPORT_REQUIRED.filter(dt => !existing.has(dt) && !assigned.has(dt));
+      const category = (this.project && this.project.categoryCode) || 'tender';
+      const requiredTypes = Utils.getFolderImportRequired
+        ? Utils.getFolderImportRequired(category)
+        : Utils.FOLDER_IMPORT_REQUIRED;
+      return requiredTypes.filter(dt => !existing.has(dt) && !assigned.has(dt));
     },
     /**
      * 缺失核心必传类型的中文标签
@@ -2363,14 +2051,14 @@ app.component('project-page', {
       return `/api/files/${fileId}/view?token=${encodeURIComponent(token)}`;
     },
     /**
-     * 本地或 NAS 任一有路径即可尝试查看
+     * 本地有路径即可尝试查看
      */
     canViewStoredFile(fileItem) {
-      return !!(fileItem && (fileItem.localPath || fileItem.nasPath));
+      return !!(fileItem && fileItem.localPath);
     },
     /**
      * 是否为有效错误文案（过滤 null / "null" / 空串）
-     * 用于 NAS 失败提示等，成功上传时不展示
+     * 用于存储失败提示等，成功上传时不展示
      */
     isRealErrorMsg(msg) {
       return typeof msg === 'string' && msg.trim() !== '' && msg.trim() !== 'null';
@@ -2425,7 +2113,8 @@ app.component('project-page', {
         await Promise.all([
           this.loadFiles(),
           this.loadSegments(),
-          this.loadArchiveTemplates()
+          this.loadArchiveTemplates(),
+          this.loadLinkedContracts()
         ]);
         if (this.showPaperReviewPanel) {
           this.paperReviewComment = (this.project && this.project.paperReviewComment) || this.buildPaperAutoComment();
@@ -2484,52 +2173,61 @@ app.component('project-page', {
       });
     },
     /**
-     * 跳转到所属工程项目详情
+     * 加载本项目关联的合同（弱关联，仅溯源）
      */
-    goMasterProject() {
-      if (this.project && this.project.masterProjectId) {
-        this.navigateTo('#/master-projects/' + this.project.masterProjectId);
+    async loadLinkedContracts() {
+      try {
+        const res = await API.listProjectContracts(this.projectId);
+        this.linkedContracts = res.items || [];
+      } catch (error) {
+        this.linkedContracts = [];
       }
     },
     /**
-     * 是否可修改工程归属（创建人或管理员）
+     * 搜索可关联的合同（默认只搜框架合同，可切换全部）
      */
-    canChangeMasterAssignment() {
-      if (!this.project || !this.currentUser) return false;
-      const isAdmin = this.currentUser.role === 'admin' || this.currentUser.roleCode === 'admin';
-      return isAdmin || this.project.createdBy === this.currentUser.id;
-    },
-    openMasterDialog() {
-      if (!this.canChangeMasterAssignment()) {
-        ElMessage.warning('仅创建人或管理员可修改工程归属');
-        return;
-      }
-      this.masterSelection = this.project && this.project.masterProjectId
-        ? {
-            id: this.project.masterProjectId,
-            name: this.project.masterProjectName,
-            ownerName: this.project.masterProjectOwnerName || this.project.ownerNameSnapshot || '',
-            projectNo: this.project.masterProjectNo || ''
-          }
-        : null;
-      this.showMasterDialog = true;
-    },
-    async submitMasterAssignment() {
-      if (!this.project) return;
-      this.masterSaving = true;
+    async searchContractOptions(query) {
+      this.contractSearchLoading = true;
       try {
-        const updated = await DB.changeProjectMasterProject(
-          this.project.projectId,
-          this.masterSelection ? this.masterSelection.id : null,
-          this.masterSelection ? (this.masterSelection.ownerName || '') : ''
-        );
-        this.project = { ...this.project, ...updated };
-        this.showMasterDialog = false;
-        ElMessage.success('工程归属已更新');
+        const res = await API.searchContracts(query || '', 20, { frameworkOnly: !this.contractSearchAll });
+        const linked = new Set(this.linkedContracts.map((c) => c.id));
+        this.contractOptions = (res.items || []).filter((c) => !linked.has(c.id));
       } catch (error) {
-        ElMessage.error(error.message || '更新归属失败');
+        this.contractOptions = [];
       }
-      this.masterSaving = false;
+      this.contractSearchLoading = false;
+    },
+    async toggleContractSearchAll(val) {
+      this.contractSearchAll = !!val;
+      this.contractOptions = [];
+      await this.searchContractOptions('');
+    },
+    async addContractLink(contractId) {
+      if (!contractId || this.contractLinkSaving) return;
+      this.contractLinkSaving = true;
+      try {
+        const res = await API.linkProjectContract(this.projectId, contractId);
+        this.linkedContracts = res.items || [];
+        this.contractOptions = this.contractOptions.filter((c) => c.id !== contractId);
+        ElMessage.success('已关联合同');
+      } catch (error) {
+        ElMessage.error(error.message || '关联合同失败');
+      }
+      this.contractLinkSaving = false;
+    },
+    async removeContractLink(contractId) {
+      try {
+        await ElMessageBox.confirm('确定解除该合同关联吗？仅解除参考关系，不会删除合同或项目文件。', '解除关联', {
+          confirmButtonText: '解除', cancelButtonText: '取消', type: 'warning'
+        });
+      } catch { return; }
+      try {
+        const res = await API.unlinkProjectContract(this.projectId, contractId);
+        this.linkedContracts = res.items || [];
+        ElMessage.success('已解除关联');
+      } catch (error) {
+        ElMessage.error(error.message || '解除关联失败');
+      }
     },
     /**
      * 开始编辑项目名称
@@ -2665,7 +2363,7 @@ app.component('project-page', {
       }
     },
     /**
-     * 删除已上传文件（本地及 NAS 副本各自尽力删除）
+     * 移除已上传文件（唯一的文件删除入口；原「重新上传」「取消」已合并至此）
      */
     async deleteUploadedFile(fileId) {
       const allFiles = Object.values(this.files).flat();
@@ -2673,9 +2371,9 @@ app.component('project-page', {
       const name = file ? file.filename : '该文件';
       try {
         await ElMessageBox.confirm(
-          `确定删除「${name}」吗？将尽力删除本地及 NAS 上的对应文件，且不可恢复。`,
-          '确认删除',
-          { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+          `确定移除「${name}」吗？将删除本地对应文件与提取结果，且不可恢复。如需更换请移除后重新添加。`,
+          '确认移除',
+          { confirmButtonText: '移除', cancelButtonText: '取消', type: 'warning' }
         );
       } catch {
         return;
@@ -2684,9 +2382,9 @@ app.component('project-page', {
         await DB.deleteFile(fileId);
         await this.loadFiles();
         this.mergedResult = await Extract.mergeExtractedData(this.projectId);
-        ElMessage.success('文件已删除');
+        ElMessage.success('文件已移除');
       } catch (error) {
-        ElMessage.error('删除失败: ' + error.message);
+        ElMessage.error('移除失败: ' + error.message);
       }
     },
     /**
@@ -3046,19 +2744,14 @@ app.component('project-page', {
         this.mergedResult = await Extract.mergeExtractedData(this.projectId, { preferExtracted: true });
         await this.loadFiles();
         ElMessage.success('提取完成');
-        // 按文档类型控制标段检测时机：
-        // tender_doc 提取完成后重新检测标段（权威来源）
-        // win_notice/win_public 提取完成后只做分配标段号
-        if (docType === 'tender_doc') {
+        // 标段名称只认中标通知书：win_notice 提取完成后重新识别（覆盖）
+        // 其余类型仅在有多个标段时重新分配标段号，不参与取名
+        if (docType === 'win_notice') {
           await this.autoDetectSegments();
-        } else if (docType === 'win_notice' || docType === 'win_public' || docType === 'evaluation') {
-          if (this.segments.length > 1) {
-            await this.autoAssignFileSegments(fileId);
-          } else {
-            await this.autoDetectSegments();
-          }
-        } else {
-          await this.autoDetectSegments();
+          await this.autoAssignFileSegments(fileId);
+        } else if (this.segments.length > 1 &&
+          (docType === 'win_public' || docType === 'evaluation')) {
+          await this.autoAssignFileSegments(fileId);
         }
       } catch (error) {
         await DB.updateFileStatus(fileId, 'error', error.message);
@@ -3103,17 +2796,15 @@ app.component('project-page', {
           this.stopPolling();
           // 状态变更后刷新合并数据（新提取完成，优先采用提取结果）
           this.mergedResult = await Extract.mergeExtractedData(this.projectId, { preferExtracted: true });
-          // 检查是否有新完成提取的 tender_doc（优先确定标段）
-          const newTenderDoc = (result.files || []).filter(
-            f => f.docType === 'tender_doc' && (f.status === 'done' || f.status === 'success')
+          // 标段名称只认中标通知书：有已完成的中标通知书才重新识别
+          const winNoticeDone = (result.files || []).filter(
+            f => f.docType === 'win_notice' && (f.status === 'done' || f.status === 'success')
           );
-          if (newTenderDoc.length > 0) {
+          if (winNoticeDone.length > 0) {
             await this.autoDetectSegments();
           } else if (this.segments.length > 1) {
             // 已有标段配置，只做分配
             await this.autoAssignFileSegments();
-          } else {
-            await this.autoDetectSegments();
           }
         }
       } catch (error) {
@@ -3144,22 +2835,6 @@ app.component('project-page', {
       } catch (error) {
         ElMessage.error('重试失败: ' + error.message);
       }
-    },
-    /**
-     * 重新上传：删除当前文件并清除提取结果（本地及 NAS 副本各自尽力删除），随后可再选文件
-     * @param {number|string} fileId - 文件ID
-     */
-    async reupload(fileId) {
-      await ElMessageBox.confirm('确定要重新上传吗？当前文件、本地/NAS 副本和提取结果将被清除。', '确认重新上传', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: 'warning'
-      });
-      if (fileId) {
-        await DB.deleteFile(fileId);
-      }
-      await this.loadFiles();
-      this.mergedResult = await Extract.mergeExtractedData(this.projectId);
     },
     /**
      * 计算某文件已识别的字段数量
@@ -3566,19 +3241,42 @@ app.component('project-page', {
      * 删除标段：有文件归属（含后续标段）时阻止，避免标段号错位
      * @param {number} index - 标段索引
      */
+    /**
+     * 删除标段：不再禁止，改为「确认 + 级联重编号」
+     * - 本标段文件变为未分配（segmentNo=0）
+     * - 后续标段号整体前移 1，避免错位
+     * @param {number} index - 标段索引
+     */
     async removeSegment(index) {
       if (this.isLocked) return;
-      const affected = Object.values(this.files)
-        .flat()
-        .filter((f) => f && (Number(f.segmentNo) || 0) >= index + 1);
-      if (affected.length > 0) {
-        ElMessage.warning(
-          `该标段或其后续标段下已有 ${affected.length} 个文件，删除会导致标段错位，请先调整或删除相关文件`
-        );
-        return;
+      const segNo = index + 1;
+      const allFiles = Object.values(this.files).flat().filter(Boolean);
+      const ownFiles = allFiles.filter((f) => (Number(f.segmentNo) || 0) === segNo);
+      const laterFiles = allFiles.filter((f) => (Number(f.segmentNo) || 0) > segNo);
+
+      if (ownFiles.length > 0 || laterFiles.length > 0) {
+        const parts = [];
+        if (ownFiles.length > 0) parts.push(`该标段下 ${ownFiles.length} 个文件将变为「未分配」`);
+        if (laterFiles.length > 0) parts.push(`其后续 ${laterFiles.length} 个文件的标段号将整体前移`);
+        try {
+          await ElMessageBox.confirm(`${parts.join('；')}。是否继续删除？`, '删除标段', {
+            confirmButtonText: '继续删除',
+            cancelButtonText: '取消',
+            type: 'warning'
+          });
+        } catch {
+          return; // 用户取消
+        }
       }
 
       this.segments.splice(index, 1);
+      // 本地同步文件标段号：本段 → 0，后续段 → -1
+      allFiles.forEach((f) => {
+        const no = Number(f.segmentNo) || 0;
+        if (no === segNo) f.segmentNo = 0;
+        else if (no > segNo) f.segmentNo = no - 1;
+      });
+
       this.segmentDirty = true;
       if (this.segmentSaveTimer) {
         clearTimeout(this.segmentSaveTimer);
@@ -3586,8 +3284,12 @@ app.component('project-page', {
       }
       const ok = await this.saveSegments({ removedIndex: index, silent: true });
       if (!ok) {
-        await this.loadSegments();
+        await Promise.all([this.loadSegments(), this.loadFiles()]);
         this.segmentDirty = false;
+        return;
+      }
+      if (ownFiles.length > 0 || laterFiles.length > 0) {
+        ElMessage.success('标段已删除，文件标段号已同步调整');
       }
     },
 
@@ -3616,76 +3318,48 @@ app.component('project-page', {
     },
 
     /**
-     * 自动检测标段：
-     * 1. 优先从 tender_doc 的 extracted.segments 获取标段列表（权威来源）
-     * 2. 如果 tender_doc 没有 segments 信息，fallback 到从 win_notice/win_public 收集 segmentName
+     * 自动检测标段：名称唯一来源为「中标通知书」
+     * - 只取 win_notice.extracted.segmentName，去重后 >= 2 个才覆盖配置
+     * - 覆盖式：中标通知书重新识别后直接覆盖人工改名（避免多来源口径冲突）
+     * - 按名称中的序号排序后落库，并重新分配文件标段号
+     * - tender_doc / win_public / evaluation 不再参与取名
      */
     async autoDetectSegments() {
-      // === 策略一：优先从 tender_doc 获取 segments 数组 ===
-      const tenderDocFiles = (this.files['tender_doc'] || [])
+      const winNoticeFiles = (this.files['win_notice'] || [])
         .filter(f => f.status === 'done' || f.status === 'success');
 
-      for (const file of tenderDocFiles) {
+      const normalize = (name) => (name || '').trim().replace(/\s+/g, '');
+      const segmentMap = new Map(); // 归一化名 → 原始名
+
+      for (const file of winNoticeFiles) {
         if (!file.extracted) continue;
         let data = file.extracted;
         if (typeof data === 'string') {
-          try { data = JSON.parse(data); } catch(e) { continue; }
+          try { data = JSON.parse(data); } catch (e) { continue; }
         }
-        // tender_doc 提取了 segments 数组且包含多个标段
-        if (Array.isArray(data.segments) && data.segments.length > 1) {
-          const newSegments = data.segments
-            .filter(name => name && name.trim())
-            .map(name => ({ name: name.trim() }));
-          if (newSegments.length > 1) {
-            this.segments = newSegments;
-            this.showSegmentConfig = true;
-            await this.saveSegments();
-            ElMessage.success(`已从招标文件识别 ${newSegments.length} 个标段`);
-            await this.autoAssignFileSegments();
-            return;
-          }
+        const name = data && typeof data.segmentName === 'string' ? data.segmentName.trim() : '';
+        if (!name) continue;
+        const key = normalize(name);
+        const prev = segmentMap.get(key);
+        if (!prev || name.length > prev.length) {
+          segmentMap.set(key, name);
         }
       }
 
-      // === 策略二（fallback）：从 win_notice/win_public 收集 segmentName ===
-      const winFiles = [
-        ...(this.files['win_notice'] || []),
-        ...(this.files['win_public'] || []),
-        ...(this.files['evaluation'] || [])
-      ].filter(f => f.status === 'done' || f.status === 'success');
+      if (segmentMap.size <= 1) return; // 单标段/无名称：保持现有配置，不覆盖
 
-      const normalize = (name) => {
-        if (!name) return '';
-        return name.trim().replace(/\s+/g, '');
-      };
+      const newSegments = Utils.sortSegmentsByOrdinal(
+        Array.from(segmentMap.values()).map(name => ({ name }))
+      );
+      const curKey = this.segments.map(s => normalize(s.name)).join('\u0001');
+      const nextKey = newSegments.map(s => normalize(s.name)).join('\u0001');
+      if (curKey === nextKey) return; // 名称集合未变化
 
-      const segmentMap = new Map();
-      for (const file of winFiles) {
-        if (file.extracted) {
-          let data = file.extracted;
-          if (typeof data === 'string') {
-            try { data = JSON.parse(data); } catch(e) { continue; }
-          }
-          if (data.segmentName && data.segmentName.trim()) {
-            const original = data.segmentName.trim();
-            const normalized = normalize(original);
-            if (!segmentMap.has(normalized) || original.length > segmentMap.get(normalized).length) {
-              segmentMap.set(normalized, original);
-            }
-          }
-        }
-      }
-
-      if (segmentMap.size > 1) {
-        const newSegments = Array.from(segmentMap.values()).map(name => ({ name }));
-        if (newSegments.length !== this.segments.length) {
-          this.segments = newSegments;
-          this.showSegmentConfig = true;
-          await this.saveSegments();
-          ElMessage.success(`已自动识别 ${newSegments.length} 个标段`);
-          await this.autoAssignFileSegments();
-        }
-      }
+      this.segments = newSegments;
+      this.showSegmentConfig = true;
+      await this.saveSegments();
+      ElMessage.success(`已按中标通知书识别 ${newSegments.length} 个标段`);
+      await this.autoAssignFileSegments();
     },
 
     /**
@@ -3757,16 +3431,7 @@ app.component('project-page', {
       <div class="page-crumb">
         <a href="javascript:;" @click="navigateTo('#/projects')">归档项目</a>
         <span>/</span>
-        <template v-if="project && project.masterProjectName">
-          <a href="javascript:;" @click="goMasterProject">{{ project.masterProjectName }}</a>
-          <span>/</span>
-          <b>{{ project.projectName }}</b>
-        </template>
-        <template v-else>
-          <span class="ap-unassigned">未归属</span>
-          <span>/</span>
-          <b>{{ project ? project.projectName : '' }}</b>
-        </template>
+        <b>{{ project ? project.projectName : '' }}</b>
       </div>
       <!-- 页头：返回 + 可编辑标题 + 状态 -->
       <div class="page-head">
@@ -3903,17 +3568,55 @@ app.component('project-page', {
               >保存标段配置</el-button>
             </div>
 
-            <div class="project-master-inline">
-              <span class="project-master-label">所属工程项目：</span>
-              <template v-if="project && project.masterProjectName">
-                <span class="project-master-name">{{ project.masterProjectName }}</span>
-                <el-button v-if="canChangeMasterAssignment()" text size="small" @click="openMasterDialog">更换</el-button>
-              </template>
-              <template v-else>
-                <span class="ap-unassigned">未归属</span>
-                <el-button v-if="canChangeMasterAssignment()" text size="small" @click="openMasterDialog">归入工程</el-button>
-              </template>
-              <span v-if="project && !project.region" class="project-region-warning">未设置地域，归档前需在下方补充</span>
+            <div v-if="project && !project.region" class="project-master-inline">
+              <span class="project-region-warning">未设置地域，归档前需在下方补充</span>
+            </div>
+
+            <!-- 关联框架合同：弱关联，仅溯源参考，不影响归档与统计 -->
+            <div class="contract-link-box">
+              <div class="contract-link-hd">
+                <span class="contract-link-label">关联框架合同</span>
+                <span class="contract-link-hint">选填。仅作溯源参考，不影响归档校验与金额统计；本项目自签的合同请在下方「代理服务合同」上传。</span>
+              </div>
+              <div v-if="linkedContracts.length" class="contract-link-tags">
+                <el-tag
+                  v-for="c in linkedContracts"
+                  :key="c.id"
+                  size="small"
+                  :type="c.isFramework ? 'warning' : 'info'"
+                  effect="plain"
+                  closable
+                  @close="removeContractLink(c.id)"
+                >
+                  {{ c.seqNo ? '#' + c.seqNo + ' ' : '' }}{{ c.name }}
+                </el-tag>
+              </div>
+              <div v-else class="contract-link-empty">未关联框架合同</div>
+              <div v-if="!isLocked" class="contract-link-add">
+                <el-select
+                  filterable
+                  remote
+                  clearable
+                  reserve-keyword
+                  placeholder="搜索合同名称 / 对方企业"
+                  :remote-method="searchContractOptions"
+                  :loading="contractSearchLoading"
+                  style="flex:1;min-width:220px;"
+                  @change="addContractLink"
+                >
+                  <el-option
+                    v-for="opt in contractOptions"
+                    :key="opt.id"
+                    :label="(opt.seqNo ? '#' + opt.seqNo + ' ' : '') + opt.name"
+                    :value="opt.id"
+                  >
+                    <span>{{ opt.name }}</span>
+                    <el-tag v-if="opt.isFramework" size="small" type="warning" effect="plain" style="margin-left:6px;">框架</el-tag>
+                    <el-tag v-if="opt.isPayment" size="small" type="danger" effect="plain" style="margin-left:6px;">付款</el-tag>
+                  </el-option>
+                </el-select>
+                <el-checkbox v-model="contractSearchAll" @change="toggleContractSearchAll">搜全部合同</el-checkbox>
+              </div>
             </div>
           </div>
 
@@ -4015,7 +3718,6 @@ app.component('project-page', {
                     <!-- 排队中 -->
                     <template v-else-if="fileItem.status === 'pending'">
                       <el-button size="small" loading>排队中...</el-button>
-                      <el-button size="small" @click="reupload(fileItem.id)">取消</el-button>
                     </template>
 
                     <!-- 转换/处理中 -->
@@ -4045,14 +3747,12 @@ app.component('project-page', {
                         size="small"
                         @click="retryConvert(fileItem.id)"
                       >转换</el-button>
-                      <el-button size="small" @click="reupload(fileItem.id)">重新上传</el-button>
                     </template>
 
                     <!-- 队列处理失败：需 MineRU 转换显示转换失败，其余显示上传失败 -->
                     <template v-else-if="fileItem.status === 'convert_failed'">
                       <span class="extract-error" :title="fileItem.errorMsg || '未知错误'"> {{ getFileProcessFailLabel(fileItem.filename, docType) }}</span>
                       <el-button size="small" type="primary" @click="retryConvert(fileItem.id)">重试</el-button>
-                      <el-button size="small" @click="reupload(fileItem.id)">重新上传</el-button>
                     </template>
 
                     <!-- 提取中 -->
@@ -4071,17 +3771,16 @@ app.component('project-page', {
                         rel="noopener"
                       >查看</a>
                       <el-button v-if="canShowExtractButton(fileItem, docType)" size="small" @click="extractFile(fileItem.id, docType)">重新提取</el-button>
-                      <el-button size="small" @click="reupload(fileItem.id)">重新上传</el-button>
                     </template>
 
                     <!-- 提取失败 -->
                     <template v-else-if="fileItem.status === 'error'">
                       <span class="extract-error" :title="fileItem.errorMsg || '提取失败'"> {{ fileItem.errorMsg || '提取失败' }}</span>
                       <el-button v-if="canShowExtractButton(fileItem, docType)" size="small" type="primary" @click="extractFile(fileItem.id, docType)">重试</el-button>
-                      <el-button size="small" @click="reupload(fileItem.id)">重新上传</el-button>
                     </template>
 
-                    <el-button v-if="!isLocked" size="small" type="danger" plain @click="deleteUploadedFile(fileItem.id)">删除</el-button>
+                    <!-- 唯一的文件移除动作：原「重新上传」「取消」语义等同删除，已合并至此 -->
+                    <el-button v-if="!isLocked" size="small" type="danger" plain @click="deleteUploadedFile(fileItem.id)">移除</el-button>
                     <el-checkbox
                       v-if="canMarkPaperFile(fileItem)"
                       :model-value="!!fileItem.hasPaper"
@@ -4451,14 +4150,6 @@ app.component('project-page', {
           <el-button type="primary" @click="closeFolderResult">关闭</el-button>
         </template>
       </el-dialog>
-
-      <el-dialog v-model="showMasterDialog" title="所属工程项目" width="520px" destroy-on-close>
-        <master-project-picker v-model="masterSelection" />
-        <template #footer>
-          <el-button @click="showMasterDialog = false">取消</el-button>
-          <el-button type="primary" :loading="masterSaving" @click="submitMasterAssignment">保存</el-button>
-        </template>
-      </el-dialog>
     </div>
   `
 });
@@ -4533,6 +4224,12 @@ app.component('review-page', {
       return !!(this.project && (this.project.categoryCode || '') === 'cost');
     },
     /**
+     * 是否咨询（PPP）类项目
+     */
+    isConsultProject() {
+      return !!(this.project && (this.project.categoryCode || '') === 'consult');
+    },
+    /**
      * 造价项目序号：归档后显示归档序号，未归档显示提示
      */
     costSeqDisplay() {
@@ -4541,10 +4238,17 @@ app.component('review-page', {
     },
     /**
      * 当前项目复核页展示的字段
-     * 造价咨询类按统计表 A–P 列展示
+     * 造价咨询类按统计表 A–P 列展示；咨询类追加咨询专用字段并开放委托单位/合同金额
      */
     reviewFields() {
-      if (!this.isCostProject) return Utils.FIELDS.filter(f => !f.costOnly);
+      if (!this.isCostProject) {
+        const isConsult = this.isConsultProject;
+        return Utils.FIELDS.filter(f => {
+          if (f.costOnly && !(isConsult && f.alsoConsult)) return false;
+          if (f.consultOnly && !isConsult) return false;
+          return true;
+        });
+      }
       const byKey = new Map(Utils.FIELDS.map(f => [f.key, f]));
       return Utils.COST_FIELD_KEYS
         .map(key => byKey.get(key))
@@ -4663,7 +4367,13 @@ app.component('review-page', {
       return this.project && !this.isFormLocked;
     },
     /**
-     * 系统项目编号展示（创建时已发号；历史草稿归档前显示提示）
+     * 是否为历史项目（编号不自动生成，从文档摘录后可修改）
+     */
+    isLegacyProject() {
+      return !!(this.project && this.project.isLegacy);
+    },
+    /**
+     * 系统项目编号展示（创建时已发号；历史项目归档前提示待填写）
      */
     displayProjectNo() {
       if (this.project && this.project.projectNo) return this.project.projectNo;
@@ -4674,6 +4384,7 @@ app.component('review-page', {
         return this.formData.projectNo;
       }
       if (this.isCostProject) return '待填写';
+      if (this.isLegacyProject) return '待填写（可从文档摘录，可修改）';
       return '提交归档后自动分配';
     },
     /**
@@ -4785,6 +4496,13 @@ app.component('review-page', {
         const curNo = String(this.formData.projectNo || '').trim();
         if (sysNo) {
           this.formData.projectNo = sysNo;
+        } else if (this.isLegacyProject) {
+          // 历史项目：编号为空时用文档摘录值预填（招标文件编号/项目编号），复核页可改
+          const extractedNo = String(this.formData.tenderDocNo || curNo || '').trim();
+          this.formData.projectNo = extractedNo;
+          if (curNo && !extractedNo) {
+            this.formData.projectNo = curNo;
+          }
         } else if (curNo && !curNo.startsWith('ZEC-Z')) {
           if (!String(this.formData.tenderDocNo || '').trim()) {
             this.formData.tenderDocNo = curNo;
@@ -5351,6 +5069,24 @@ app.component('review-page', {
     },
 
     /**
+     * 历史项目：保存手填/摘录后修改的项目编号（归档前可改）
+     */
+    async saveLegacyProjectNo() {
+      if (!this.isLegacyProject || !this.canEditProjectNo) return;
+      const value = String(this.formData.projectNo || '').trim();
+      const current = (this.project && this.project.projectNo) || '';
+      if (!value || value === current) return;
+      try {
+        const updated = await DB.updateProjectNo(this.projectId, value);
+        this.project = { ...this.project, ...updated };
+        this.formData.projectNo = updated.projectNo || value;
+        ElMessage.success('项目编号已保存');
+      } catch (error) {
+        ElMessage.error(error.message || '保存项目编号失败');
+      }
+    },
+
+    /**
      * 提交审核
      */
     async submitForReview() {
@@ -5359,6 +5095,14 @@ app.component('review-page', {
       if (!this.region || !String(this.region).trim()) {
         ElMessage.warning('请先设置所属地域（在文件页配置）');
         return;
+      }
+      if (this.isLegacyProject) {
+        // 历史项目：先把摘录/手填编号保存到项目，再校验非空
+        await this.saveLegacyProjectNo();
+        if (!String(this.formData.projectNo || '').trim()) {
+          ElMessage.warning('历史项目请先填写项目编号，再提交审核');
+          return;
+        }
       }
       if (this.isCostProject) {
         if (!String(this.formData.projectName || '').trim() && this.project) {
@@ -5569,7 +5313,17 @@ app.component('review-page', {
                       'field-missing': !formData[field.key] && !fieldMeta[field.key]?.conflict
                     }">
                       <template v-if="field.key === 'projectNo'">
-                        <div style="display: flex; align-items: center; gap: 8px; width: 100%;">
+                        <div v-if="isLegacyProject && canEditProjectNo" style="width: 100%;">
+                          <el-input
+                            :model-value="formData.projectNo"
+                            placeholder="历史项目编号（已从文档摘录，可修改）"
+                            maxlength="60"
+                            @update:model-value="setFieldValue('projectNo', $event)"
+                            @blur="saveLegacyProjectNo"
+                          />
+                          <div class="create-hint">历史项目不自动编号，请核对文档摘录的编号后保存</div>
+                        </div>
+                        <div v-else style="display: flex; align-items: center; gap: 8px; width: 100%;">
                           <el-input :model-value="displayProjectNo" disabled style="flex: 1;" />
                           <el-button v-if="canEditProjectNo" size="small" @click="editProjectNo">修改编号</el-button>
                           <el-tag v-else-if="project && project.status === 'archived'" size="small" type="info">已锁定</el-tag>
@@ -5907,530 +5661,6 @@ app.component('review-page', {
 // 管理员合同管理页面组件
 // ============================================
 
-// ============================================
-// 工程项目表单弹窗（新建 / 编辑）
-// ============================================
-
-app.component('master-project-form-dialog', {
-  props: {
-    visible: { type: Boolean, default: false },
-    project: { type: Object, default: null }
-  },
-  emits: ['update:visible', 'saved'],
-  data() {
-    return {
-      form: {
-        name: '',
-        projectNo: '',
-        ownerName: '',
-        region: '',
-        industry: '公路',
-        totalInvestment: '',
-        constructionScale: '',
-        manager: '',
-        status: 'active',
-        remark: ''
-      },
-      saving: false
-    };
-  },
-  computed: {
-    isEdit() {
-      return !!(this.project && this.project.id);
-    }
-  },
-  watch: {
-    visible(val) {
-      if (val) this.resetForm();
-    }
-  },
-  methods: {
-    resetForm() {
-      const p = this.project || {};
-      this.form = {
-        name: p.name || '',
-        projectNo: p.projectNo || '',
-        ownerName: p.ownerName || '',
-        region: p.region || '',
-        industry: p.industry || '公路',
-        totalInvestment: p.totalInvestment == null ? '' : p.totalInvestment,
-        constructionScale: p.constructionScale || '',
-        manager: p.manager || '',
-        status: p.status || 'active',
-        remark: p.remark || ''
-      };
-      this.saving = false;
-    },
-    close() {
-      if (this.saving) return;
-      this.$emit('update:visible', false);
-    },
-    async submit() {
-      const name = String(this.form.name || '').trim();
-      if (!name) {
-        ElMessage.warning('请输入工程项目名称');
-        return;
-      }
-      this.saving = true;
-      try {
-        const payload = {
-          name,
-          projectNo: String(this.form.projectNo || '').trim(),
-          ownerName: String(this.form.ownerName || '').trim(),
-          region: String(this.form.region || '').trim(),
-          industry: String(this.form.industry || '').trim(),
-          totalInvestment: this.form.totalInvestment === '' ? null : Number(this.form.totalInvestment),
-          constructionScale: String(this.form.constructionScale || '').trim(),
-          manager: String(this.form.manager || '').trim(),
-          status: this.form.status || 'active',
-          remark: String(this.form.remark || '').trim()
-        };
-        const saved = this.isEdit
-          ? await API.updateMasterProject(this.project.id, payload)
-          : await API.createMasterProject(payload);
-        ElMessage.success(this.isEdit ? '工程项目已更新' : '工程项目已创建');
-        this.$emit('saved', saved);
-        this.$emit('update:visible', false);
-      } catch (error) {
-        ElMessage.error(error.message || '保存失败');
-      }
-      this.saving = false;
-    }
-  },
-  template: `
-    <el-dialog
-      :model-value="visible"
-      :title="isEdit ? '编辑工程项目' : '新建工程项目'"
-      width="640px"
-      :close-on-click-modal="false"
-      @update:model-value="$emit('update:visible', $event)"
-    >
-      <div class="mpf-hint">工程项目是业主的立项工程，仅用于把归档项目分组，不代表本公司承接的业务。</div>
-      <el-form label-width="96px">
-        <el-form-item label="工程项目名称" required>
-          <el-input v-model="form.name" maxlength="200" show-word-limit placeholder="如 G8517 屏山至兴义国家高速公路" />
-        </el-form-item>
-        <div class="mpf-grid">
-          <el-form-item label="工程项目编号">
-            <el-input v-model="form.projectNo" placeholder="留空自动生成 P2026-001" />
-          </el-form-item>
-          <el-form-item label="建设单位">
-            <el-input v-model="form.ownerName" placeholder="业主单位" />
-          </el-form-item>
-          <el-form-item label="地区">
-            <el-input v-model="form.region" placeholder="如 贵州" />
-          </el-form-item>
-          <el-form-item label="行业">
-            <el-input v-model="form.industry" placeholder="默认 公路" />
-          </el-form-item>
-          <el-form-item label="总投资（万元）">
-            <el-input v-model="form.totalInvestment" type="number" placeholder="可空" />
-          </el-form-item>
-          <el-form-item label="建设规模">
-            <el-input v-model="form.constructionScale" placeholder="如 160km" />
-          </el-form-item>
-          <el-form-item label="负责人">
-            <el-input v-model="form.manager" placeholder="可空" />
-          </el-form-item>
-          <el-form-item label="状态">
-            <el-select v-model="form.status" style="width: 100%;">
-              <el-option label="进行中" value="active" />
-              <el-option label="已完工" value="closed" />
-              <el-option label="已暂停" value="paused" />
-            </el-select>
-          </el-form-item>
-        </div>
-        <el-form-item label="备注">
-          <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="可空" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="close">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
-      </template>
-    </el-dialog>
-  `
-});
-
-// ============================================
-// 工程项目列表页
-// ============================================
-
-app.component('master-project-list-page', {
-  emits: ['open-settings'],
-  props: {
-    currentUser: { type: Object, default: null }
-  },
-  data() {
-    return {
-      loading: true,
-      items: [],
-      total: 0,
-      page: 1,
-      pageSize: 20,
-      search: '',
-      ownerName: '',
-      year: '',
-      status: '',
-      showForm: false,
-      editingProject: null,
-      searchTimer: null
-    };
-  },
-  computed: {
-    isAdmin() {
-      const u = this.currentUser;
-      return !!(u && (u.role === 'admin' || u.roleCode === 'admin'));
-    },
-    yearOptions() {
-      const current = new Date().getFullYear();
-      const years = [];
-      for (let i = 0; i < 8; i++) years.push(String(current - i));
-      return years;
-    }
-  },
-  async mounted() {
-    await this.load();
-  },
-  methods: {
-    navigateTo(path) {
-      window.navigateTo(path);
-    },
-    async load() {
-      this.loading = true;
-      try {
-        const res = await API.listMasterProjects({
-          page: this.page,
-          pageSize: this.pageSize,
-          search: this.search,
-          ownerName: this.ownerName,
-          year: this.year,
-          status: this.status
-        });
-        this.items = res.items || [];
-        this.total = res.total || 0;
-      } catch (error) {
-        ElMessage.error('加载工程项目失败: ' + error.message);
-      }
-      this.loading = false;
-    },
-    onSearchInput() {
-      if (this.searchTimer) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => {
-        this.page = 1;
-        this.load();
-      }, 300);
-    },
-    onFilterChange() {
-      this.page = 1;
-      this.load();
-    },
-    onPageChange(page) {
-      this.page = page;
-      this.load();
-    },
-    openCreate() {
-      this.editingProject = null;
-      this.showForm = true;
-    },
-    openEdit(item) {
-      const u = this.currentUser;
-      const isAdmin = !!(u && (u.role === 'admin' || u.roleCode === 'admin'));
-      if (!isAdmin && item.createdBy !== (u && u.id)) {
-        ElMessage.warning('仅创建人或管理员可编辑该工程项目');
-        return;
-      }
-      this.editingProject = item;
-      this.showForm = true;
-    },
-    async onSaved() {
-      await this.load();
-    },
-    goDetail(item) {
-      this.navigateTo('#/master-projects/' + item.id);
-    },
-    async remove(item) {
-      try {
-        await ElMessageBox.confirm(
-          '确定要删除该工程项目吗？仅当归属归档数为 0 时可删除。',
-          '确认删除',
-          { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
-        );
-      } catch (e) {
-        return;
-      }
-      try {
-        await API.deleteMasterProject(item.id);
-        ElMessage.success('工程项目已删除');
-        await this.load();
-      } catch (error) {
-        ElMessage.error(error.message || '删除失败');
-      }
-    },
-    archiveCountText(item) {
-      const c = item.categoryCounts || {};
-      const parts = [];
-      if (c.tender) parts.push('招标 ' + c.tender);
-      if (c.cost) parts.push('造价 ' + c.cost);
-      if (c.consult) parts.push('咨询 ' + c.consult);
-      return parts;
-    }
-  },
-  template: `
-    <div class="page-container mp-page" v-loading="loading">
-      <div class="banner mp-banner">
-        工程项目是<b>业主的立项工程</b>，只用于把归档项目分组，不代表本公司承接的业务。
-      </div>
-
-      <div class="mp-toolbar">
-        <div class="mp-filters">
-          <el-input v-model="search" class="mp-search" placeholder="搜索工程项目名称、建设单位、编号" clearable @input="onSearchInput" @clear="onSearchInput" />
-          <el-input v-model="ownerName" placeholder="建设单位" clearable style="width: 180px;" @change="onFilterChange" />
-          <el-select v-model="year" clearable placeholder="年份" style="width: 120px;" @change="onFilterChange">
-            <el-option v-for="y in yearOptions" :key="y" :label="y + ' 年'" :value="y" />
-          </el-select>
-          <el-select v-model="status" clearable placeholder="状态" style="width: 120px;" @change="onFilterChange">
-            <el-option label="进行中" value="active" />
-            <el-option label="已完工" value="closed" />
-            <el-option label="已暂停" value="paused" />
-          </el-select>
-        </div>
-        <div class="mp-actions">
-          <el-button type="primary" @click="openCreate">+ 新建工程项目</el-button>
-        </div>
-      </div>
-
-      <div class="ap-table-card">
-        <el-table :data="items" style="width: 100%;" row-key="id">
-          <el-table-column label="工程项目" min-width="260">
-            <template #default="{ row }">
-              <div class="ap-name" @click="goDetail(row)">{{ row.name }}</div>
-              <div class="ap-sub">
-                {{ [row.region, row.industry, row.constructionScale].filter(Boolean).join(' · ') }}
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="编号" width="140">
-            <template #default="{ row }"><span class="ap-mono">{{ row.projectNo || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="建设单位" min-width="200">
-            <template #default="{ row }">{{ row.ownerName || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="归属归档" min-width="180">
-            <template #default="{ row }">
-              <span v-if="archiveCountText(row).length === 0" class="ap-unassigned">暂无归档</span>
-              <span v-else class="mp-count-chips">
-                <span v-for="t in archiveCountText(row)" :key="t" class="ap-chip ap-chip--cat">{{ t }}</span>
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column label="负责人" width="96">
-            <template #default="{ row }">{{ row.manager || row.createdByName || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="180" fixed="right">
-            <template #default="{ row }">
-              <div class="table-actions">
-                <el-button text type="primary" @click="goDetail(row)">查看</el-button>
-                <el-button text @click="openEdit(row)">编辑</el-button>
-                <el-button v-if="isAdmin" text type="danger" @click="remove(row)">删除</el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <div v-if="!loading && items.length === 0" class="ap-empty">
-          暂无工程项目。工程项目可以现在建，也可以在新建归档时就地新建。
-        </div>
-
-        <div v-if="total > pageSize" class="ap-pager">
-          <el-pagination
-            v-model:current-page="page"
-            :page-size="pageSize"
-            :total="total"
-            layout="total, prev, pager, next"
-            @current-change="onPageChange"
-          />
-        </div>
-      </div>
-
-      <master-project-form-dialog v-model:visible="showForm" :project="editingProject" @saved="onSaved" />
-    </div>
-  `
-});
-
-// ============================================
-// 工程项目详情页
-// ============================================
-
-app.component('master-project-detail-page', {
-  emits: ['open-settings'],
-  props: {
-    masterProjectId: { type: String, required: true },
-    currentUser: { type: Object, default: null }
-  },
-  data() {
-    return {
-      loading: true,
-      detail: null,
-      showForm: false,
-      showCreateArchive: false
-    };
-  },
-  computed: {
-    isAdmin() {
-      const u = this.currentUser;
-      return !!(u && (u.role === 'admin' || u.roleCode === 'admin'));
-    },
-    canEdit() {
-      if (!this.detail || !this.currentUser) return false;
-      return this.isAdmin || this.detail.createdBy === this.currentUser.id;
-    },
-    statusCounts() {
-      return (this.detail && this.detail.statusCounts) || { draft: 0, pending_review: 0, pending_paper: 0, archived: 0, total: 0 };
-    }
-  },
-  async mounted() {
-    await this.load();
-  },
-  methods: {
-    navigateTo(path) {
-      window.navigateTo(path);
-    },
-    async load() {
-      this.loading = true;
-      try {
-        this.detail = await API.getMasterProject(this.masterProjectId);
-      } catch (error) {
-        ElMessage.error('加载工程项目失败: ' + error.message);
-        this.detail = null;
-      }
-      this.loading = false;
-    },
-    statusLabel(status) {
-      const map = {
-        draft: '草稿',
-        pending_review: '待审核',
-        review_rejected: '审核不通过',
-        review_approved: '审核通过',
-        pending_paper: '待纸质核对',
-        archived: '已归档'
-      };
-      return map[status] || status || '—';
-    },
-    goProject(project) {
-      this.navigateTo('#/project/' + project.id);
-    },
-    onSaved() {
-      this.load();
-    },
-    onArchiveCreated(projectId) {
-      this.navigateTo('#/project/' + projectId);
-    },
-    async removeMaster() {
-      if (!this.detail) return;
-      try {
-        await ElMessageBox.confirm(
-          '确定要删除该工程项目吗？仅当归属归档数为 0 时可删除。',
-          '确认删除',
-          { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
-        );
-      } catch (e) {
-        return;
-      }
-      try {
-        await API.deleteMasterProject(this.detail.id);
-        ElMessage.success('工程项目已删除');
-        this.navigateTo('#/master-projects');
-      } catch (error) {
-        ElMessage.error(error.message || '删除失败');
-      }
-    }
-  },
-  template: `
-    <div class="page-container mp-detail" v-loading="loading">
-      <div class="page-crumb">
-        <a href="javascript:;" @click="navigateTo('#/master-projects')">工程项目</a>
-        <span>/</span>
-        <b>{{ detail ? detail.name : '' }}</b>
-      </div>
-
-      <template v-if="detail">
-        <div class="mp-hero">
-          <div class="mp-hero-main">
-            <h2>{{ detail.name }}</h2>
-            <div class="mp-hero-meta">
-              <span>编号 <b>{{ detail.projectNo || '—' }}</b></span>
-              <span>建设单位 <b>{{ detail.ownerName || '—' }}</b></span>
-              <span>地区 <b>{{ detail.region || '—' }}</b></span>
-              <span>总投资 <b>{{ detail.totalInvestment == null ? '—' : detail.totalInvestment + ' 万元' }}</b></span>
-              <span>负责人 <b>{{ detail.manager || detail.createdByName || '—' }}</b></span>
-            </div>
-          </div>
-          <div class="mp-hero-actions">
-            <el-button v-if="canEdit" @click="showForm = true">编辑</el-button>
-            <el-button type="primary" @click="showCreateArchive = true">+ 添加归档项目</el-button>
-            <el-button v-if="isAdmin" text type="danger" @click="removeMaster">删除</el-button>
-          </div>
-        </div>
-
-        <div class="ap-table-card mp-detail-table">
-          <div class="mp-section-hd">
-            <h3>归属归档 <span>本公司在此工程下承接的服务，各自独立归档</span></h3>
-            <span class="mp-section-count">共 {{ detail.projects.length }} 个</span>
-          </div>
-          <el-table :data="detail.projects" style="width: 100%;" row-key="id">
-            <el-table-column label="类型" width="110">
-              <template #default="{ row }"><span class="ap-chip ap-chip--cat">{{ row.categoryName || '—' }}</span></template>
-            </el-table-column>
-            <el-table-column label="归档项目" min-width="240">
-              <template #default="{ row }">
-                <div class="ap-name" @click="goProject(row)">{{ row.name }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column label="编号" width="140">
-              <template #default="{ row }"><span class="ap-mono">{{ row.projectNo || '—' }}</span></template>
-            </el-table-column>
-            <el-table-column label="归档状态" width="112">
-              <template #default="{ row }"><span class="ap-chip">{{ statusLabel(row.status) }}</span></template>
-            </el-table-column>
-            <el-table-column label="负责人" width="96">
-              <template #default="{ row }">{{ row.createdByName || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="110" fixed="right">
-              <template #default="{ row }">
-                <el-button text type="primary" @click="goProject(row)">进入归档</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <div v-if="detail.projects.length === 0" class="ap-empty">
-            该工程项目下暂无归档。可以先建工程后补归档。
-          </div>
-        </div>
-
-        <div class="ap-table-card mp-progress">
-          <div class="mp-section-hd"><h3>归档进度</h3><span>按归档项目汇总，纸质档单独计</span></div>
-          <div class="mp-stats">
-            <div class="mp-stat"><div class="k">归档项目</div><div class="v">{{ statusCounts.total }}</div></div>
-            <div class="mp-stat"><div class="k">草稿</div><div class="v">{{ statusCounts.draft || 0 }}</div></div>
-            <div class="mp-stat"><div class="k">待审核</div><div class="v">{{ statusCounts.pending_review || 0 }}</div></div>
-            <div class="mp-stat"><div class="k">已归档</div><div class="v">{{ statusCounts.archived || 0 }}</div></div>
-            <div class="mp-stat"><div class="k">纸质档待核对</div><div class="v">{{ statusCounts.pending_paper || 0 }}</div></div>
-          </div>
-        </div>
-      </template>
-
-      <div v-else-if="!loading" class="ap-empty">工程项目不存在或已被删除</div>
-
-      <master-project-form-dialog v-model:visible="showForm" :project="detail" @saved="onSaved" />
-      <archive-project-create-dialog
-        v-model:visible="showCreateArchive"
-        :preset-master-project="detail"
-        @created="onArchiveCreated"
-      />
-    </div>
-  `
-});
-
 function emptyContractForm() {
   return {
     name: '',
@@ -6450,7 +5680,9 @@ function emptyContractForm() {
     creditCodeRaw: '',
     contractAmount: '',
     parentContractId: '',
-    isPayment: false
+    isPayment: false,
+    isFramework: false,
+    isProcedural: false
   };
 }
 
@@ -6473,7 +5705,9 @@ function contractFormFromDetail(detail) {
     creditCodeRaw: detail.creditCodeRaw || '',
     contractAmount: detail.contractAmount == null ? '' : detail.contractAmount,
     parentContractId: detail.parentContractId || '',
-    isPayment: !!detail.isPayment
+    isPayment: !!detail.isPayment,
+    isFramework: !!detail.isFramework,
+    isProcedural: !!detail.isProcedural
   };
 }
 
@@ -6527,10 +5761,6 @@ app.component('admin-contract-ledger-page', {
     filterMissingCredit() { this._reloadFirstPage(); }
   },
   async mounted() {
-    if (!this.isAdmin) {
-      window.navigateTo('#/projects');
-      return;
-    }
     await this.loadContracts();
   },
   methods: {
@@ -6664,12 +5894,12 @@ app.component('admin-contract-ledger-page', {
     <div class="page-container">
       <div class="page-head">
         <div>
-          <div class="head-title">合同台账</div>
-          <div class="cl-subtitle">印花税台账 · 管理员维护</div>
+          <div class="head-title">合同</div>
+          <div class="cl-subtitle">公司合同存档 · 管理员与业务共同维护 · 按部门可见</div>
         </div>
         <div class="head-actions">
           <el-button type="primary" @click="openCreateDialog">+ 新增</el-button>
-          <el-button :loading="exporting" @click="exportAll">导出合同台账</el-button>
+          <el-button :loading="exporting" @click="exportAll">导出合同</el-button>
         </div>
       </div>
 
@@ -6696,7 +5926,9 @@ app.component('admin-contract-ledger-page', {
             <template #default="{ row }">
               <div class="contract-name-cell" :title="row.name">
                 <span>{{ row.name }}</span>
+                <el-tag v-if="row.isFramework" size="small" type="warning" effect="plain">框架</el-tag>
                 <el-tag v-if="row.isPayment" size="small" type="danger" effect="plain">付款</el-tag>
+                <el-tag v-if="row.isProcedural" size="small" type="info" effect="plain">程序</el-tag>
                 <el-tag v-if="row.parentContractId" size="small" type="info">子合同</el-tag>
                 <el-tag v-if="row.source === 'legacy'" size="small" type="info">历史</el-tag>
               </div>
@@ -6817,6 +6049,12 @@ app.component('admin-contract-ledger-page', {
           </el-form-item>
           <el-form-item label="付款类合同">
             <el-switch v-model="form.isPayment" />
+          </el-form-item>
+          <el-form-item label="框架合同">
+            <el-switch v-model="form.isFramework" />
+          </el-form-item>
+          <el-form-item label="程序合同">
+            <el-switch v-model="form.isProcedural" />
           </el-form-item>
           <el-form-item label="所属合同">
             <el-select
@@ -7003,7 +6241,7 @@ app.component('admin-archive-page', {
       const name = row.project_name || row.project_id;
       try {
         await ElMessageBox.confirm(
-          `确定删除项目「${name}」吗？将永久删除归档记录、项目数据及 NAS/本地文件，不可恢复。`,
+          `确定删除项目「${name}」吗？将永久删除归档记录、项目数据及本地文件，不可恢复。`,
           '确认删除',
           { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
         );
@@ -7026,7 +6264,7 @@ app.component('admin-archive-page', {
       const count = this.selectedProjectIds.length;
       try {
         await ElMessageBox.confirm(
-          `确定删除 ${count} 个项目吗？将永久删除归档记录、项目数据及 NAS/本地文件，不可恢复。`,
+          `确定删除 ${count} 个项目吗？将永久删除归档记录、项目数据及本地文件，不可恢复。`,
           '确认批量删除',
           { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
         );
@@ -7053,7 +6291,7 @@ app.component('admin-archive-page', {
       return this.selectedFileIds.includes(fileId);
     },
     toggleFileSelection(file, checked) {
-      if (!file || !file.id || !file.has_nas) return;
+      if (!file || !file.id || !file.has_file) return;
       const ids = new Set(this.selectedFileIds);
       if (checked) {
         ids.add(file.id);
@@ -7065,7 +6303,7 @@ app.component('admin-archive-page', {
     getSelectableFiles(row) {
       const key = this.getArchiveFilesCacheKey(row);
       const files = this.archiveFilesCache[key] || [];
-      return files.filter((f) => f.has_nas);
+      return files.filter((f) => f.has_file);
     },
     isRowAllSelected(row) {
       const selectable = this.getSelectableFiles(row);
@@ -7317,12 +6555,12 @@ app.component('admin-archive-page', {
                 >
                   <el-checkbox
                     :model-value="isFileSelected(file.id)"
-                    :disabled="!file.has_nas"
+                    :disabled="!file.has_file"
                     @change="toggleFileSelection(file, $event)"
                   />
                   <el-tag size="small" type="info">{{ getDocTypeLabel(file.doc_type) }}</el-tag>
                   <span>{{ file.file_name }}</span>
-                  <span v-if="!file.has_nas" style="color: #f56c6c; font-size: 12px;">文件不可用</span>
+                  <span v-if="!file.has_file" style="color: #f56c6c; font-size: 12px;">文件不可用</span>
                 </div>
               </div>
             </template>

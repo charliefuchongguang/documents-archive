@@ -6,9 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const config = require('../config');
 const logger = require('../utils/logger');
-
-const nasService = require('./nas');
-const nasPaths = require('../utils/nasPaths');
+const storagePaths = require('../utils/storagePaths');
 
 function ensureDirectory(dirPath) {
   if (!dirPath) return;
@@ -92,7 +90,7 @@ function deleteDirectory(dirPath) {
 
 function tryDeleteByRel(relPath) {
   if (!relPath) return;
-  for (const abs of [nasPaths.localArchiveAbs(relPath), nasPaths.localStagingAbs(relPath)]) {
+  for (const abs of [storagePaths.localArchiveAbs(relPath), storagePaths.localStagingAbs(relPath)]) {
     try {
       deleteFile(abs);
     } catch (error) {
@@ -102,17 +100,14 @@ function tryDeleteByRel(relPath) {
 }
 
 /**
- * 本地优先读取；否则（NAS 已启用且有 nas_path）读 NAS
- * @param {{ local_path?: string, nas_path?: string, file_name?: string, id?: string }} file
+ * 读取本地存储文件内容
+ * @param {{ local_path?: string, file_name?: string, id?: string }} file
  * @returns {Promise<Buffer>}
  */
 async function readStoredFile(file) {
-  const localAbs = nasPaths.resolveLocalAbs(file?.local_path);
+  const localAbs = storagePaths.resolveLocalAbs(file?.local_path);
   if (localAbs) {
     return readFile(localAbs);
-  }
-  if (config.nas?.enabled && file?.nas_path) {
-    return nasService.getFileContents(file.nas_path);
   }
   throw new Error(`文件「${file?.file_name || file?.id || ''}」尚未存入存储，无法读取`);
 }

@@ -1,17 +1,15 @@
 /**
- * 归档时：本地暂存搬迁到最终路径；NAS 按最终路径尽力上传
+ * 归档存储：本地暂存搬迁到最终归档路径（仅本地磁盘）
  */
 const dao = require('../database/dao');
 const archiveDao = require('../database/archiveDao');
-const nasService = require('./nas');
 const localStorage = require('./localStorage');
-const nasPaths = require('../utils/nasPaths');
+const storagePaths = require('../utils/storagePaths');
 const logger = require('../utils/logger');
-const config = require('../config');
 const archiveTemplates = require('../config/archiveTemplates');
 
 /**
- * 将项目全部文件从本地暂存移至最终归档路径，并尽力写入 NAS
+ * 将项目全部文件从本地暂存移至最终归档路径
  * @param {string} projectId
  * @param {Object} project - projects 表记录
  * @param {string} year - 4 位中标年份
@@ -42,47 +40,83 @@ async function moveProjectFilesToFinalArchive(projectId, project, year, template
     return { file, segmentNo, folderItem };
   });
 
-  // 先搬迁有文件的目录
+  // 先做全量预检并生成搬迁计划：任一文件缺失或路径冲突都在搬迁前报错，
+  // 避免「搬到一半中断」留下部分已归档、部分仍指向暂存的半成品状态。
+  const localPathOwners = new Map();
+  for (const { file } of filePlans) {
+    const key = String(file.local_path || '').replace(/\\/g, '/');
+    if (!key) continue;
+    localPathOwners.set(key, (localPathOwners.get(key) || 0) + 1);
+  }
+  const duplicated = [...localPathOwners.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([p]) => p);
+  if (duplicated.length > 0) {
+    const names = filePlans
+      .filter(({ file }) => duplicated.includes(String(file.local_path || '').replace(/\\/g, '/')))
+      .map(({ file }) => file.file_name);
+    const err = new Error(
+      `以下文件本地路径重复（可能互相覆盖），请重新上传后再归档：${names.join('、')}`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const usedArchivePaths = new Set();
+  const plans = [];
   for (const { file, segmentNo, folderItem } of filePlans) {
-    const stagingAbs = nasPaths.resolveLocalAbs(file.local_path)
-      || (file.local_path ? nasPaths.localStagingAbs(file.local_path) : null);
+    const stagingAbs = storagePaths.resolveLocalAbs(file.local_path)
+      || (file.local_path ? storagePaths.localStagingAbs(file.local_path) : null);
     if (!stagingAbs || !localStorage.fileExists(stagingAbs)) {
-      throw new Error(`文件「${file.file_name}」尚未存入本地，无法归档`);
+      const err = new Error(`文件「${file.file_name}」尚未存入本地，无法归档`);
+      err.statusCode = 400;
+      throw err;
     }
 
-    const archiveRel = nasPaths.relativeArchive({
+    const baseArchiveRel = storagePaths.relativeArchive({
       ...basePathArgs,
       segmentNo,
       folderName: folderItem.folderName,
       fileName: file.file_name
     });
-    const archiveAbs = nasPaths.localArchiveAbs(archiveRel);
-    const nasFinalPath = nasPaths.nasArchiveAbs(archiveRel);
+    // 已在目标归档路径（重跑归档）时沿用原路径；否则同批次重名或磁盘已有同名文件时自动加 _2、_3…
+    // isTaken 排除「本文件当前所在位置」：重跑归档时它会被搬走，不算占用。
+    const alreadyArchivedHere = stagingAbs === storagePaths.localArchiveAbs(baseArchiveRel);
+    const archiveRel = alreadyArchivedHere
+      ? baseArchiveRel
+      : storagePaths.dedupeArchiveRelPath(
+        baseArchiveRel,
+        usedArchivePaths,
+        (rel) => {
+          const abs = storagePaths.localArchiveAbs(rel);
+          return abs !== stagingAbs && localStorage.fileExists(abs);
+        }
+      );
+    if (alreadyArchivedHere) {
+      usedArchivePaths.add(baseArchiveRel.toLowerCase());
+    }
+
+    plans.push({
+      file,
+      folderItem,
+      stagingAbs,
+      archiveRel,
+      archiveAbs: storagePaths.localArchiveAbs(archiveRel)
+    });
+  }
+
+  // 预检通过后再搬迁并写库
+  for (const plan of plans) {
+    const { file, folderItem, stagingAbs, archiveRel, archiveAbs } = plan;
 
     if (stagingAbs !== archiveAbs) {
       localStorage.moveFile(stagingAbs, archiveAbs);
     }
 
-    const patch = {
+    dao.updateFile(file.id, {
       local_path: archiveRel,
       folder_key: `${template.code}:${folderItem.key}`
-    };
-    if (config.nas.enabled) {
-      try {
-        const buffer = localStorage.readFile(archiveAbs);
-        await nasService.uploadFileWithRetry(nasFinalPath, buffer);
-        patch.nas_path = nasFinalPath;
-        logger.info('归档', `NAS 已写入: ${file.file_name}`, { projectId, to: nasFinalPath });
-      } catch (nasError) {
-        patch.nas_path = null;
-        patch.error_msg = '文件未能存入 NAS: ' + (nasError.message || '未知错误');
-        logger.error('归档', `NAS 写入失败（本地已归档）: ${file.file_name}`, nasError);
-      }
-    } else {
-      patch.nas_path = null;
-    }
-
-    dao.updateFile(file.id, patch);
+    });
     logger.info('归档', `本地已搬迁: ${file.file_name}`, {
       projectId,
       from: stagingAbs,
@@ -108,60 +142,41 @@ async function moveProjectFilesToFinalArchive(projectId, project, year, template
     const usedKeys = new Set(
       filePlans.filter((p) => p.segmentNo === segmentNo).map((p) => p.folderItem.key)
     );
-    const projectDir = nasPaths.relativeProjectDir({ ...basePathArgs, segmentNo });
+    const projectDir = storagePaths.relativeProjectDir({ ...basePathArgs, segmentNo });
 
     for (const folderItem of template.items) {
       const hasFiles = usedKeys.has(folderItem.key);
       if (!hasFiles && folderItem.createIfFiles) continue;
       const folderName = archiveTemplates.getFolderDisplayName(folderItem, hasFiles);
-      const relDir = `${projectDir}/${nasPaths.sanitizePathSegment(folderName)}`;
-      localStorage.ensureDirectory(nasPaths.localArchiveAbs(relDir));
-      if (config.nas.enabled) {
-        try {
-          await nasService.ensureDirectory(nasPaths.nasArchiveAbs(relDir));
-        } catch (error) {
-          logger.warn('归档', `NAS 创建空目录失败（继续）: ${relDir}`, error);
-        }
-      }
+      const relDir = `${projectDir}/${storagePaths.sanitizePathSegment(folderName)}`;
+      localStorage.ensureDirectory(storagePaths.localArchiveAbs(relDir));
     }
   }
 
-  const localStagingDir = nasPaths.localStagingAbs(projectId);
+  const localStagingDir = storagePaths.localStagingAbs(projectId);
   try {
     localStorage.deleteDirectory(localStagingDir);
   } catch (error) {
     logger.warn('归档', `清理本地暂存目录失败（继续）: ${localStagingDir}`, error);
   }
-
-  try {
-    await nasService.deleteRemoteDirectory(nasPaths.getStagingDir(projectId));
-  } catch (error) {
-    logger.warn('归档', `清理 NAS 历史暂存目录失败（继续）: ${nasPaths.getStagingDir(projectId)}`, error);
-  }
 }
 
 /**
- * 删除项目本地暂存目录，并尽力清理 NAS 历史暂存
+ * 删除项目本地暂存目录
  * @param {string} projectId
  * @returns {Promise<void>}
  */
-async function cleanupProjectStagingNas(projectId) {
-  const localStagingDir = nasPaths.localStagingAbs(projectId);
+async function cleanupProjectStaging(projectId) {
+  const localStagingDir = storagePaths.localStagingAbs(projectId);
   try {
     localStorage.deleteDirectory(localStagingDir);
   } catch (error) {
     logger.warn('本地存储', `删除项目暂存目录失败（继续）: ${localStagingDir}`, error);
   }
-
-  try {
-    await nasService.deleteRemoteDirectory(nasPaths.getStagingDir(projectId));
-  } catch (error) {
-    logger.warn('NAS', `删除项目暂存目录失败（继续）: ${nasPaths.getStagingDir(projectId)}`, error);
-  }
 }
 
 /**
- * 按库中路径尽力删除本地与 NAS 物理文件（撤回归档）
+ * 按库中路径尽力删除本地物理文件（撤回归档）
  * @param {string} projectId
  * @returns {Promise<void>}
  */
@@ -171,13 +186,6 @@ async function cleanupProjectStoredFiles(projectId) {
 
   for (const file of files) {
     localStorage.tryDeleteByRel(file.local_path);
-    if (file.nas_path) {
-      try {
-        await nasService.deleteRemoteFile(file.nas_path);
-      } catch (error) {
-        logger.warn('NAS', `删除归档文件失败（继续）: ${file.nas_path}`, error);
-      }
-    }
     // 兜底：从文件相对路径推导项目目录
     if (file.local_path) {
       const parts = String(file.local_path).split('/').filter(Boolean);
@@ -196,24 +204,17 @@ async function cleanupProjectStoredFiles(projectId) {
 
   for (const ref of archiveRefs) {
     try {
-      localStorage.deleteDirectory(nasPaths.localArchiveAbs(ref));
+      localStorage.deleteDirectory(storagePaths.localArchiveAbs(ref));
     } catch (error) {
       logger.warn('本地存储', `删除项目归档目录失败（继续）: ${ref}`, error);
     }
-    if (config.nas.enabled) {
-      try {
-        await nasService.deleteRemoteDirectory(nasPaths.nasArchiveAbs(ref));
-      } catch (error) {
-        logger.warn('NAS', `删除项目归档目录失败（继续）: ${ref}`, error);
-      }
-    }
   }
 
-  await cleanupProjectStagingNas(projectId);
+  await cleanupProjectStaging(projectId);
 }
 
 module.exports = {
   moveProjectFilesToFinalArchive,
-  cleanupProjectStagingNas,
+  cleanupProjectStaging,
   cleanupProjectStoredFiles
 };

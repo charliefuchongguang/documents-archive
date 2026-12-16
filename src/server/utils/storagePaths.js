@@ -1,19 +1,21 @@
 /**
- * 存储路径构建与归档就绪校验
- * - 未归档本地暂存：{localTemp}/{projectId}/{sanitizedFileName}
- * - 归档：{localBase|NAS_BASE}/{region}/【{year}-{采购}-{类型}-{标段编号}】{项目名}/{fileName}
- * - NAS「暂存」目录已废弃，getStagingDir 仅用于清理历史远程目录
+ * 存储路径构建与归档就绪校验（仅本地磁盘）
+ * - 未归档本地暂存：{localTemp}/{projectId}/{sanitizedFileName}_{fileId 短后缀}
+ * - 归档：{localBase}/{region}/【{year}-{采购}-{类型}-{标段编号}】{项目名}/{fileName}
  */
 const path = require('path');
 const fs = require('fs');
 const config = require('../config');
 const archiveTemplates = require('../config/archiveTemplates');
 
-/** WebDAV URL 编码路径保守上限（实测 OK≈347、失败≈381） */
-const NAS_MAX_ENCODED_PATH_LEN = 340;
+/** 本地文件系统单文件名最大字符数（Windows 全路径 260 上限下留足目录余量） */
+const LOCAL_MAX_FILE_NAME_CHARS = 120;
 
-/** NAS 单文件名最大字符数 */
-const NAS_MAX_FILE_NAME_CHARS = 255;
+/** 文件仍在上传/转换队列中 */
+const PROCESSING_STATUSES = new Set(['pending', 'converting']);
+
+/** 文件处理失败（需重试） */
+const FAILED_STATUSES = new Set(['convert_failed']);
 
 /** 采购类型代码 → 中文标签 */
 const PROCUREMENT_LABELS = {
@@ -50,18 +52,6 @@ function sanitizeFileName(fileName) {
 }
 
 /**
- * WebDAV 路径编码（与 node-fetch / webdav 客户端行为一致：分段 encodeURIComponent）
- * @param {string} remotePath
- * @returns {string}
- */
-function encodeNasPath(remotePath) {
-  return remotePath.split('/').map((segment) => {
-    if (!segment) return segment;
-    return encodeURIComponent(segment);
-  }).join('/');
-}
-
-/**
  * 拆分文件名与扩展名
  * @param {string} fileName
  * @returns {{ base: string, ext: string }}
@@ -75,64 +65,6 @@ function splitFileNameParts(fileName) {
 }
 
 /**
- * NAS 远程文件名清洗（仅用于暂存上传路径，不影响系统内 file_name）
- * - 去除 NAS 禁止字符：/ # $ ^ * < > ' " \ 及 .. 等
- * - 按 URL 编码后完整路径长度截断（保留扩展名）
- * @param {string} fileName - 原始文件名
- * @param {Object} [options]
- * @param {string} [options.parentPath] - 父目录完整路径（含末尾 /），用于计算编码长度预算
- * @param {number} [options.maxEncodedPathLen] - 编码路径最大长度
- * @returns {string}
- */
-function sanitizeNasFileName(fileName, options = {}) {
-  const {
-    parentPath = '',
-    maxEncodedPathLen = NAS_MAX_ENCODED_PATH_LEN
-  } = options;
-
-  if (!fileName) return 'file';
-
-  let { base, ext } = splitFileNameParts(String(fileName).trim());
-
-  const cleanSegment = (segment) => String(segment)
-    .replace(/[/\\#$\^*<>'"\\:?|]/g, '_')
-    .replace(/\.\./g, '_')
-    .replace(/[()]/g, '_')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  base = cleanSegment(base).replace(/^\.+/, '');
-  ext = cleanSegment(ext);
-
-  if (!base) base = 'file';
-  if (ext && !ext.startsWith('.')) ext = '.' + ext;
-
-  let safeName = base + ext;
-
-  if (safeName.length > NAS_MAX_FILE_NAME_CHARS) {
-    const maxBaseLen = Math.max(1, NAS_MAX_FILE_NAME_CHARS - ext.length);
-    base = base.slice(0, maxBaseLen);
-    safeName = base + ext;
-  }
-
-  const parent = parentPath.endsWith('/') ? parentPath : `${parentPath}/`;
-  while (safeName.length > 1) {
-    const fullPath = parent + safeName;
-    if (encodeNasPath(fullPath).length <= maxEncodedPathLen) {
-      break;
-    }
-    if (base.length <= 1) {
-      safeName = 'file' + ext;
-      break;
-    }
-    base = base.slice(0, -1);
-    safeName = base + ext;
-  }
-
-  return safeName || 'file';
-}
-
-/**
  * @param {string} code - G / H / F
  * @returns {string}
  */
@@ -140,23 +72,70 @@ function procurementTypeToLabel(code) {
   return PROCUREMENT_LABELS[code] || PROCUREMENT_LABELS.G;
 }
 
-function getBasePath() {
-  return config.nas?.basePath || '/归档文件';
+/**
+ * 本地暂存文件名：只做文件系统字符清洗 + 极端长度裁剪，并追加文件 ID 短后缀保证唯一
+ * - 后缀保证「长文件名截断后同名」不会互相覆盖
+ * @param {string} fileName
+ * @param {string} [fileId]
+ * @returns {string}
+ */
+function buildStagingFileName(fileName, fileId) {
+  const safeName = sanitizeFileName(fileName);
+  const { base, ext } = splitFileNameParts(safeName);
+  const cleanBase = base.replace(/[. ]+$/g, '') || 'file';
+  const suffix = fileId
+    ? `_${String(fileId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)}`
+    : '';
+  const maxBaseLen = Math.max(16, LOCAL_MAX_FILE_NAME_CHARS - ext.length - suffix.length);
+  const trimmedBase = cleanBase.length > maxBaseLen ? cleanBase.slice(0, maxBaseLen) : cleanBase;
+  return `${trimmedBase.replace(/[. ]+$/g, '') || 'file'}${suffix}${ext}`;
 }
 
 /**
  * 暂存相对路径（相对 localStorage.tempPath）
  * @param {string} projectId
  * @param {string} fileName
+ * @param {string} [fileId] - 文件 ID，用于生成唯一后缀
  * @returns {string}
  */
-function relativeStaging(projectId, fileName) {
-  const safeName = sanitizeNasFileName(fileName, { parentPath: `${projectId}/` });
-  return `${projectId}/${safeName}`;
+function relativeStaging(projectId, fileName, fileId) {
+  return `${projectId}/${buildStagingFileName(fileName, fileId)}`;
 }
 
 /**
- * 归档相对路径（相对 localStorage.basePath / NAS basePath，两边一致）
+ * 为归档目标路径生成不冲突的相对路径
+ * 冲突（本批已占用或磁盘已存在）时在扩展名前追加 _2、_3…（与 ZIP 内重名处理一致）
+ * @param {string} relPath - 已清洗的归档相对路径
+ * @param {Set<string>} used - 已占用路径（小写比较）
+ * @param {(relPath: string) => boolean} [isTaken] - 额外占用判断（如磁盘已存在）
+ * @returns {string}
+ */
+function dedupeArchiveRelPath(relPath, used, isTaken) {
+  const key = (p) => p.toLowerCase();
+  const occupied = (p) => used.has(key(p)) || (typeof isTaken === 'function' && isTaken(p));
+
+  if (!occupied(relPath)) {
+    used.add(key(relPath));
+    return relPath;
+  }
+
+  const slash = relPath.lastIndexOf('/');
+  const dir = slash >= 0 ? relPath.slice(0, slash + 1) : '';
+  const name = slash >= 0 ? relPath.slice(slash + 1) : relPath;
+  const { base, ext } = splitFileNameParts(name);
+
+  let index = 2;
+  let candidate = `${dir}${base}_${index}${ext}`;
+  while (occupied(candidate)) {
+    index += 1;
+    candidate = `${dir}${base}_${index}${ext}`;
+  }
+  used.add(key(candidate));
+  return candidate;
+}
+
+/**
+ * 归档相对路径（相对 localStorage.basePath）
  * @param {Object} params
  * @returns {string}
  */
@@ -215,12 +194,6 @@ function localArchiveAbs(relPath) {
   return toFsAbs(config.localStorage.basePath, relPath);
 }
 
-function nasArchiveAbs(relPath) {
-  const base = getBasePath().replace(/\/+$/, '');
-  const rel = String(relPath || '').replace(/^\/+/, '');
-  return `${base}/${rel}`;
-}
-
 /**
  * 解析本地绝对路径：归档目录优先，其次暂存目录
  * @param {string|null} relPath
@@ -244,32 +217,13 @@ function hasLocalFile(relPath) {
 }
 
 /**
- * 是否可读取存储文件（本地优先，其次 NAS）
- * @param {{ local_path?: string, nas_path?: string }} file
+ * 是否可读取存储文件（仅本地磁盘）
+ * @param {{ local_path?: string }} file
  * @returns {boolean}
  */
 function hasStoredFile(file) {
   if (!file) return false;
-  if (hasLocalFile(file.local_path)) return true;
-  return !!(config.nas?.enabled && file.nas_path);
-}
-
-/**
- * NAS 历史暂存目录（仅清理旧数据）
- * @param {string} projectId
- * @returns {string}
- */
-function getStagingDir(projectId) {
-  return `${getBasePath()}/暂存/${projectId}`;
-}
-
-/**
- * @deprecated 未归档不再写入 NAS 暂存；保留供覆盖删除历史路径
- */
-function buildStagingPath(projectId, fileName) {
-  const dir = getStagingDir(projectId);
-  const safeName = sanitizeNasFileName(fileName, { parentPath: `${dir}/` });
-  return `${dir}/${safeName}`;
+  return hasLocalFile(file.local_path);
 }
 
 /**
@@ -281,33 +235,6 @@ function buildProjectDirName({ year, procurementLabel, categoryName, segmentNo, 
   const segLabel = segmentNo !== undefined && segmentNo !== null ? String(segmentNo) : '0';
   const tag = `【${year}-${procurementLabel}-${categoryName}-${segLabel}】`;
   return `${tag}${sanitizePathSegment(projectName)}`;
-}
-
-/**
- * 构建归档后的最终 NAS 文件路径
- * @param {Object} params
- * @returns {string}
- */
-function buildFinalArchivePath({
-  region,
-  year,
-  procurementType,
-  categoryName,
-  segmentNo,
-  projectName,
-  folderName,
-  fileName
-}) {
-  return nasArchiveAbs(relativeArchive({
-    region,
-    year,
-    procurementType,
-    categoryName,
-    segmentNo,
-    projectName,
-    folderName,
-    fileName
-  }));
 }
 
 /**
@@ -323,6 +250,26 @@ function parseWinNoticeDate(str) {
 }
 
 /**
+ * 是否应忽略的咨询合同：对内/内部/分包合同（不参与摘录字段合并）
+ * @param {Object} file
+ * @returns {boolean}
+ */
+function isInternalConsultContract(file) {
+  if (!file || file.doc_type !== 'consult_contract') return false;
+  const name = String(file.file_name || '');
+  if (/对内|内部|分包|协作合同/.test(name)) return true;
+  if (!file.extracted_data) return false;
+  try {
+    const data = typeof file.extracted_data === 'string'
+      ? JSON.parse(file.extracted_data)
+      : file.extracted_data;
+    return !!(data && data.isInternal === true);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 从文件列表构建全局与标段提取映射
  * @param {Array} files
  * @returns {{ globalExtracted: Object, segmentExtractedMap: Object }}
@@ -332,11 +279,13 @@ function buildExtractedMaps(files) {
   const segmentExtractedMap = {};
 
   files.forEach((file) => {
+    if (isInternalConsultContract(file)) return;
     if (!file.extracted_data) return;
     try {
       const data = typeof file.extracted_data === 'string'
         ? JSON.parse(file.extracted_data)
         : file.extracted_data;
+      if (data && typeof data === 'object') delete data.isInternal;
       const segNo = file.segment_no || 0;
       if (segNo === 0) {
         Object.assign(globalExtracted, data);
@@ -357,7 +306,7 @@ function buildExtractedMaps(files) {
  * @param {Array} files
  * @param {Object} mergedFormData
  * @param {Object} segmentExtractedMap
- * @param {Object} [extraSegmentFormData] - 审核请求体中的标段表单（可选）
+ * @param {Array} [extraSegmentFormData] - 审核请求体中的标段表单（可选）
  * @returns {Date[]}
  */
 function collectWinNoticeDates(files, mergedFormData, segmentExtractedMap, extraSegmentFormData) {
@@ -560,6 +509,43 @@ function resolveCostArchiveYear(project, formData) {
 }
 
 /**
+ * 校验模板必传材料是否齐备
+ * - 口径为项目级：任一标段的该目录有文件即视为满足（工可/初设批复本身是项目级文件）
+ * - 兜底：确实没有批复的，在同一目录上传说明文件即可通过
+ * @param {Object} project
+ * @param {Array} files
+ * @param {Object} mergedFormData
+ * @returns {string[]} 错误文案列表
+ */
+function validateRequiredMaterials(project, files, mergedFormData) {
+  let template = null;
+  try {
+    template = archiveTemplates.getTemplate(
+      archiveTemplates.resolveTemplateCode(project || {}, mergedFormData || {})
+    );
+  } catch {
+    return [];
+  }
+  if (!template) return [];
+
+  const requiredItems = (template.items || []).filter((it) => it.required);
+  if (requiredItems.length === 0) return [];
+
+  const satisfied = new Set();
+  for (const file of files || []) {
+    const item = archiveTemplates.resolveFolderItem(template, file);
+    if (item) satisfied.add(item.key);
+  }
+
+  const missing = requiredItems.filter((it) => !satisfied.has(it.key));
+  if (missing.length === 0) return [];
+
+  return [
+    `缺少必传材料：${missing.map((it) => it.name).join('、')}（确实没有的请在该目录上传说明文件）`
+  ];
+}
+
+/**
  * 校验归档所需信息是否齐备（本地文件必须存在）
  * @param {Object} project
  * @param {Array} files
@@ -568,7 +554,7 @@ function resolveCostArchiveYear(project, formData) {
  * @param {Array} [extraSegmentFormData]
  * @returns {{ ok: boolean, errors: string[], year: string|null }}
  */
-function validateArchiveNasReadiness(
+function validateArchiveReadiness(
   project,
   files,
   mergedFormData,
@@ -602,11 +588,51 @@ function validateArchiveNasReadiness(
     year = winNoticeCheck.year;
   }
 
-  const filesWithoutLocal = (files || []).filter((f) => !hasLocalFile(f.local_path));
-  if (filesWithoutLocal.length > 0) {
+  errors.push(...validateRequiredMaterials(project, files, mergedFormData));
+
+  // 同一本地路径被多条记录引用，说明暂存文件名冲突（长文件名截断等），
+  // 归档搬迁时只有一个物理文件，其余记录会指向不存在的路径。
+  const pathOwners = new Map();
+  for (const f of files || []) {
+    if (!f.local_path) continue;
+    const key = String(f.local_path).replace(/\\/g, '/').toLowerCase();
+    if (!pathOwners.has(key)) pathOwners.set(key, []);
+    pathOwners.get(key).push(f);
+  }
+
+  const conflictedIds = new Set();
+  for (const group of pathOwners.values()) {
+    if (group.length < 2) continue;
+    group.forEach((f) => conflictedIds.add(f.id));
     errors.push(
-      `以下文件尚未存入本地：${filesWithoutLocal.map((f) => f.file_name).join('、')}`
+      `以下文件本地路径重复（可能互相覆盖），请重新上传：${group.map((f) => f.file_name).join('、')}`
     );
+  }
+
+  const filesWithoutLocal = (files || [])
+    .filter((f) => !hasLocalFile(f.local_path) && !conflictedIds.has(f.id));
+  if (filesWithoutLocal.length > 0) {
+    // 按状态区分提示，避免把「还在转换」误报成「没上传」
+    const processing = filesWithoutLocal.filter((f) => PROCESSING_STATUSES.has(f.status));
+    const failed = filesWithoutLocal.filter((f) => FAILED_STATUSES.has(f.status));
+    const missing = filesWithoutLocal.filter(
+      (f) => !PROCESSING_STATUSES.has(f.status) && !FAILED_STATUSES.has(f.status)
+    );
+    if (processing.length > 0) {
+      errors.push(
+        `以下文件仍在处理中，请稍候再提交：${processing.map((f) => f.file_name).join('、')}`
+      );
+    }
+    if (failed.length > 0) {
+      errors.push(
+        `以下文件处理失败，请重试处理：${failed.map((f) => f.file_name).join('、')}`
+      );
+    }
+    if (missing.length > 0) {
+      errors.push(
+        `以下文件尚未存入本地：${missing.map((f) => f.file_name).join('、')}`
+      );
+    }
   }
 
   return { ok: errors.length === 0, errors, year };
@@ -614,27 +640,20 @@ function validateArchiveNasReadiness(
 
 module.exports = {
   PROCUREMENT_LABELS,
-  NAS_MAX_ENCODED_PATH_LEN,
-  NAS_MAX_FILE_NAME_CHARS,
   sanitizePathSegment,
   sanitizeFileName,
-  sanitizeNasFileName,
-  encodeNasPath,
   procurementTypeToLabel,
-  getBasePath,
   relativeStaging,
   relativeProjectDir,
   relativeArchive,
   localStagingAbs,
   localArchiveAbs,
-  nasArchiveAbs,
   resolveLocalAbs,
   hasLocalFile,
   hasStoredFile,
-  getStagingDir,
-  buildStagingPath,
+  buildStagingFileName,
+  dedupeArchiveRelPath,
   buildProjectDirName,
-  buildFinalArchivePath,
   parseWinNoticeDate,
   buildExtractedMaps,
   collectWinNoticeDates,
@@ -644,5 +663,6 @@ module.exports = {
   validateWinNoticeDateRequirements,
   isCostConsultProject,
   resolveCostArchiveYear,
-  validateArchiveNasReadiness
+  validateRequiredMaterials,
+  validateArchiveReadiness
 };

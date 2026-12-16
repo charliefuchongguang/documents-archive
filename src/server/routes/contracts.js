@@ -1,19 +1,23 @@
 /**
  * 合同路由 - /api/contracts
- * 合同台账为管理员专属的印花税台账，与归档项目/工程项目无关联。
+ * 公司合同存档：管理员 + 业务共同维护，可见范围沿用项目的部门级规则。
+ * 与归档项目为「弱关联」（/api/projects/:id/contracts），不参与任何业务统计。
  */
 const express = require('express');
 const router = express.Router();
 const contractController = require('../controllers/contractController');
-const { requireAdmin } = require('../middleware/auth');
+const { requireAuth } = require('../middleware/auth');
 
-// 台账内部搜索（父合同选择等），仅管理员
-router.get('/search', requireAdmin, contractController.searchContracts);
+// 合同搜索（关联选择器 / 父合同选择），全公司可搜只读摘要；须在 /:id 之前
+router.get('/search', requireAuth, contractController.searchContracts);
 
-router.get('/', requireAdmin, contractController.listContracts);
-router.post('/', requireAdmin, contractController.createContract);
-router.get('/:id', requireAdmin, contractController.getContract);
-router.put('/:id', requireAdmin, contractController.updateContract);
-router.delete('/:id', requireAdmin, contractController.deleteContract);
+router.get('/', requireAuth, contractController.listContracts);
+router.post('/', requireAuth, contractController.createContract);
+router.get('/:id', requireAuth, contractController.getContract);
+router.put('/:id', requireAuth, contractController.updateContract);
+router.delete('/:id', requireAuth, contractController.deleteContract);
+
+// 该合同被哪些项目引用（仅参考链接）
+router.get('/:id/projects', requireAuth, contractController.listContractProjects);
 
 module.exports = router;

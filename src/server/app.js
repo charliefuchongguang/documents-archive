@@ -21,7 +21,6 @@ const fileRoutes = require('./routes/files');
 const extractRoutes = require('./routes/extract');
 const submitRoutes = require('./routes/submit');
 const contractRoutes = require('./routes/contracts');
-const masterProjectRoutes = require('./routes/masterProjects');
 const { deptRouter, roleRouter, userRouter } = require('./routes/userMgmt');
 
 // 创建 Express 实例
@@ -53,7 +52,6 @@ app.use('/api/files', fileRoutes);
 app.use('/api/extract', extractRoutes);
 app.use('/api/submit', submitRoutes);
 app.use('/api/contracts', contractRoutes);
-app.use('/api/master-projects', masterProjectRoutes);
 app.use('/api/departments', deptRouter);
 app.use('/api/roles', roleRouter);
 app.use('/api/users', userRouter);
@@ -83,11 +81,6 @@ try {
   console.warn('[合同] 表结构初始化失败:', e.message);
 }
 localStorage.initLocalStorageDirs();
-if (config.nas.enabled) {
-  logger.info('NAS', '已启用', { webdavUrl: config.nas.webdavUrl, basePath: config.nas.basePath });
-} else {
-  logger.warn('NAS', `未启用: ${config.nas.disabledReason || '未知原因'}`);
-}
 
 // 启动 MinerU 全局异步队列 worker（对齐 hegui，替换原 file_parse）
 const mineruWorker = require('./services/mineruWorker');

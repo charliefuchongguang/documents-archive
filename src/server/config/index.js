@@ -18,31 +18,6 @@ function resolveServerPath(rel, fallback) {
 }
 
 /**
- * NAS 开关：未设置视为开启；false/0/no/off 为关。
- * 开启时还需 env 非空：NAS_WEBDAV_URL、NAS_USERNAME、NAS_PASSWORD。
- * @returns {{ enabled: boolean, reason: string }}
- */
-function resolveNasEnabled() {
-  const flagRaw = process.env.NAS_ENABLED;
-  const flagOn = flagRaw == null || flagRaw === ''
-    ? true
-    : !['false', '0', 'no', 'off'].includes(String(flagRaw).trim().toLowerCase());
-  if (!flagOn) {
-    return { enabled: false, reason: 'NAS_ENABLED 已关闭' };
-  }
-
-  const missing = ['NAS_WEBDAV_URL', 'NAS_USERNAME', 'NAS_PASSWORD'].filter(
-    (key) => !String(process.env[key] || '').trim()
-  );
-  if (missing.length > 0) {
-    return { enabled: false, reason: `缺少必填参数: ${missing.join('、')}` };
-  }
-  return { enabled: true, reason: '' };
-}
-
-const nasEnabled = resolveNasEnabled();
-
-/**
  * 解析 MinerU 异步 API 根地址。
  * 兼容旧 env：MINERU_PARSE_URL 若以 /tasks 结尾则去掉后缀作为 baseUrl。
  * @returns {string}
@@ -117,19 +92,5 @@ module.exports = {
   localStorage: {
     basePath: resolveServerPath(process.env.LOCAL_STORAGE_BASE_PATH, 'uploads/archives'),
     tempPath: resolveServerPath(process.env.LOCAL_STORAGE_TEMP_PATH, 'uploads/temp'),
-  },
-
-  // NAS 存储
-  nas: {
-    enabled: nasEnabled.enabled,
-    disabledReason: nasEnabled.reason,
-    webdavUrl: (process.env.NAS_WEBDAV_URL || '').trim(),
-    username: (process.env.NAS_USERNAME || '').trim(),
-    password: process.env.NAS_PASSWORD || '',
-    basePath: process.env.NAS_BASE_PATH || '/归档文件',
-    /** 上传失败最大重试次数（含首次） */
-    uploadMaxRetries: Number(process.env.NAS_UPLOAD_MAX_RETRIES) || 3,
-    /** 重试间隔（毫秒） */
-    uploadRetryDelayMs: Number(process.env.NAS_UPLOAD_RETRY_DELAY_MS) || 5000,
   },
 };
