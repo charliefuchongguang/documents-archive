@@ -129,8 +129,8 @@ class MineruService {
    * @returns {Promise<{markdown: string, metadata: object}>}
    */
   async convertToMarkdown(fileBuffer, fileName, fileId, options = {}) {
-    if (!config.mineru.baseUrl) {
-      throw new Error('未配置 MineRU 解析地址（MINERU_BASE_URL）');
+    if (!mineruClient.baseUrl()) {
+      throw new Error('未配置 MineRU 解析地址（MINERU_BASE_URL / MINERU_V4_BASE_URL）');
     }
     if (!fileId) {
       throw new Error('缺少 fileId，无法创建 MineRU 产物目录');
@@ -150,7 +150,7 @@ class MineruService {
     const { userId, username } = resolveUser(file?.project_id);
 
     const startedAt = Date.now();
-    console.log(`[MineRU] 开始转换(异步): ${fileName} hash=${hash.slice(0, 12)} forceReparse=${forceReparse} → ${config.mineru.baseUrl}`);
+    console.log(`[MineRU] 开始转换(异步): ${fileName} hash=${hash.slice(0, 12)} forceReparse=${forceReparse} → ${mineruClient.baseUrl()} (v${config.mineru.apiVersion || '4'})`);
 
     let row = null;
     let reused = false;
@@ -191,7 +191,8 @@ class MineruService {
     const mdPath = writeLocalArtifacts(outputDir, markdown, {
       fileId,
       fileName,
-      baseUrl: config.mineru.baseUrl,
+      baseUrl: mineruClient.baseUrl(),
+      apiVersion: config.mineru.apiVersion || '4',
       parseParams: config.mineru.parseParams,
       sourceFile: sourceFilePath,
       sourcePdf: sourceFilePath,
@@ -232,12 +233,12 @@ class MineruService {
    */
   async checkConnection() {
     try {
-      const { healthUrl, baseUrl } = config.mineru;
+      const baseUrl = mineruClient.baseUrl();
       if (!baseUrl) {
         return { success: false, message: '未配置 MineRU 解析地址' };
       }
 
-      const url = healthUrl || `${String(baseUrl).replace(/\/+$/, '')}/health`;
+      const url = mineruClient.healthUrl();
       const fetch = require('node-fetch');
       const response = await fetch(url, {
         method: 'GET',
@@ -245,7 +246,10 @@ class MineruService {
       });
 
       if (response.ok) {
-        return { success: true, message: 'MineRU 服务连接正常' };
+        return {
+          success: true,
+          message: `MineRU 服务连接正常（${mineruClient.isV4() ? '4.x' : '3.x'} · ${baseUrl}）`
+        };
       }
       return { success: false, message: `MineRU 服务返回 ${response.status}` };
     } catch (error) {

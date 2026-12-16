@@ -50,6 +50,28 @@ function findMdFilesPreferVlm(dir) {
 }
 
 /**
+ * 选择结果 Markdown 文件
+ * - 4.x 结果包根目录：markdown_zcc.md（zcc 后处理稿，含页锚点/图片 OCR）/ markdown.md
+ * - 3.x 结果包：按原逻辑优先 vlm 目录
+ * @param {string} extractDir
+ * @returns {string|null}
+ */
+function pickResultMarkdown(extractDir) {
+  const preferZcc = config.mineru.v4PreferZcc !== false;
+  const rootNames = preferZcc
+    ? ['markdown_zcc.md', 'markdown.md']
+    : ['markdown.md', 'markdown_zcc.md'];
+  for (const name of rootNames) {
+    const full = path.join(extractDir, name);
+    try {
+      if (fs.existsSync(full) && fs.statSync(full).size > 0) return full;
+    } catch (e) { /* 忽略 */ }
+  }
+  const legacy = findMdFilesPreferVlm(extractDir);
+  return legacy.length > 0 ? legacy[0] : null;
+}
+
+/**
  * @param {string} taskId
  * @param {string} message
  * @param {string|null} [mineruStatus]
@@ -167,11 +189,11 @@ async function processOne(row, resume = false) {
       const zip = new AdmZip(zipPath);
       zip.extractAllTo(extractDir, true);
 
-      const mdFiles = findMdFilesPreferVlm(extractDir);
-      if (mdFiles.length === 0) {
+      const chosenMd = pickResultMarkdown(extractDir);
+      if (!chosenMd) {
         throw new Error('zip 解压后未找到 .md 文件');
       }
-      fs.copyFileSync(mdFiles[0], resultMdPath);
+      fs.copyFileSync(chosenMd, resultMdPath);
       const markdown = fs.readFileSync(resultMdPath, 'utf-8');
       if (!markdown || !markdown.trim()) {
         throw new Error('result.md 内容为空');
@@ -189,7 +211,8 @@ async function processOne(row, resume = false) {
           mineru_task_id: mineruTaskId,
           result_zip_path: zipPath,
           md_path: resultMdPath,
-          source_md: mdFiles[0],
+          source_md: chosenMd,
+          api_version: config.mineru.apiVersion || '4',
         }),
         finished_at: mineruDao.utcNow(),
       });
@@ -306,4 +329,5 @@ module.exports = {
   stop,
   processOne,
   findMdFilesPreferVlm,
+  pickResultMarkdown,
 };

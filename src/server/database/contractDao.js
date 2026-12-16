@@ -19,6 +19,11 @@ const CONTRACT_COLUMNS = `
   is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
   parent_contract_id, is_payment, is_framework, is_procedural,
   department_id, source,
+  company, province, party_a, party_b, party_c, archive_by,
+  fee_payer, fee_rate, is_estimated,
+  payment_ratio_1, payment_ratio_2, payment_ratio_3,
+  payment_amount_1, payment_amount_2, payment_amount_3,
+  payment_note_1, payment_note_2, payment_note_3,
   legacy_sheet, legacy_row, legacy_extra,
   created_by, created_by_name, created_at, updated_at
 `;
@@ -52,6 +57,24 @@ const CONTRACT_TABLE_SQL = `
     is_procedural INTEGER NOT NULL DEFAULT 0,
     department_id TEXT,
     source TEXT DEFAULT 'manual',
+    company TEXT DEFAULT '',
+    province TEXT DEFAULT '',
+    party_a TEXT DEFAULT '',
+    party_b TEXT DEFAULT '',
+    party_c TEXT DEFAULT '',
+    archive_by TEXT DEFAULT '',
+    fee_payer TEXT DEFAULT '',
+    fee_rate TEXT DEFAULT '',
+    is_estimated INTEGER NOT NULL DEFAULT 0,
+    payment_ratio_1 REAL,
+    payment_ratio_2 REAL,
+    payment_ratio_3 REAL,
+    payment_amount_1 REAL,
+    payment_amount_2 REAL,
+    payment_amount_3 REAL,
+    payment_note_1 TEXT DEFAULT '',
+    payment_note_2 TEXT DEFAULT '',
+    payment_note_3 TEXT DEFAULT '',
     legacy_sheet TEXT,
     legacy_row INTEGER,
     legacy_extra TEXT DEFAULT '',
@@ -71,6 +94,7 @@ const CONTRACT_INDEXES = [
   'CREATE INDEX IF NOT EXISTS idx_contracts_date ON contracts(contract_date)',
   'CREATE INDEX IF NOT EXISTS idx_contracts_framework ON contracts(is_framework)',
   'CREATE INDEX IF NOT EXISTS idx_contracts_department ON contracts(department_id)',
+  'CREATE INDEX IF NOT EXISTS idx_contracts_company_province ON contracts(company, province)',
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_contracts_legacy ON contracts(legacy_sheet, legacy_row)'
 ];
 
@@ -99,7 +123,25 @@ contractAmount: 'contract_amount',
   isFramework: 'is_framework',
   isProcedural: 'is_procedural',
   departmentId: 'department_id',
-  source: 'source'
+  source: 'source',
+  company: 'company',
+  province: 'province',
+  partyA: 'party_a',
+  partyB: 'party_b',
+  partyC: 'party_c',
+  archiveBy: 'archive_by',
+  feePayer: 'fee_payer',
+  feeRate: 'fee_rate',
+  isEstimated: 'is_estimated',
+  paymentRatio1: 'payment_ratio_1',
+  paymentRatio2: 'payment_ratio_2',
+  paymentRatio3: 'payment_ratio_3',
+  paymentAmount1: 'payment_amount_1',
+  paymentAmount2: 'payment_amount_2',
+  paymentAmount3: 'payment_amount_3',
+  paymentNote1: 'payment_note_1',
+  paymentNote2: 'payment_note_2',
+  paymentNote3: 'payment_note_3'
 };
 
 function getDb() {
@@ -166,6 +208,24 @@ function ensureSchema(db) {
       ['is_procedural', 'INTEGER NOT NULL DEFAULT 0'],
       ['department_id', 'TEXT'],
       ['source', "TEXT DEFAULT 'manual'"],
+      ['company', "TEXT DEFAULT ''"],
+      ['province', "TEXT DEFAULT ''"],
+      ['party_a', "TEXT DEFAULT ''"],
+      ['party_b', "TEXT DEFAULT ''"],
+      ['party_c', "TEXT DEFAULT ''"],
+      ['archive_by', "TEXT DEFAULT ''"],
+      ['fee_payer', "TEXT DEFAULT ''"],
+      ['fee_rate', "TEXT DEFAULT ''"],
+      ['is_estimated', 'INTEGER NOT NULL DEFAULT 0'],
+      ['payment_ratio_1', 'REAL'],
+      ['payment_ratio_2', 'REAL'],
+      ['payment_ratio_3', 'REAL'],
+      ['payment_amount_1', 'REAL'],
+      ['payment_amount_2', 'REAL'],
+      ['payment_amount_3', 'REAL'],
+      ['payment_note_1', "TEXT DEFAULT ''"],
+      ['payment_note_2', "TEXT DEFAULT ''"],
+      ['payment_note_3', "TEXT DEFAULT ''"],
       ['legacy_sheet', 'TEXT'],
       ['legacy_row', 'INTEGER'],
       ['legacy_extra', "TEXT DEFAULT ''"],
@@ -237,6 +297,24 @@ contractAmount: row.contract_amount,
     isProcedural: !!row.is_procedural,
     departmentId: row.department_id || '',
     source: row.source || 'manual',
+    company: row.company || '',
+    province: row.province || '',
+    partyA: row.party_a || '',
+    partyB: row.party_b || '',
+    partyC: row.party_c || '',
+    archiveBy: row.archive_by || '',
+    feePayer: row.fee_payer || '',
+    feeRate: row.fee_rate || '',
+    isEstimated: !!row.is_estimated,
+    paymentRatio1: row.payment_ratio_1,
+    paymentRatio2: row.payment_ratio_2,
+    paymentRatio3: row.payment_ratio_3,
+    paymentAmount1: row.payment_amount_1,
+    paymentAmount2: row.payment_amount_2,
+    paymentAmount3: row.payment_amount_3,
+    paymentNote1: row.payment_note_1 || '',
+    paymentNote2: row.payment_note_2 || '',
+    paymentNote3: row.payment_note_3 || '',
     legacySheet: row.legacy_sheet || '',
     legacyRow: row.legacy_row,
     legacyExtra: parseJson(row.legacy_extra, null),
@@ -247,8 +325,10 @@ contractAmount: row.contract_amount,
   };
 }
 
-function generateSeqNo(db) {
-  const row = db.prepare('SELECT COALESCE(MAX(seq_no), 0) AS maxNo FROM contracts').get();
+function generateSeqNo(db, company = '') {
+  const row = db.prepare(
+    "SELECT COALESCE(MAX(seq_no), 0) AS maxNo FROM contracts WHERE COALESCE(company, '') = ?"
+  ).get(String(company || ''));
   return (Number(row?.maxNo) || 0) + 1;
 }
 
@@ -316,11 +396,13 @@ function buildPatch(data) {
   for (const [key, column] of Object.entries(FIELD_TO_COLUMN)) {
     if (!Object.prototype.hasOwnProperty.call(data, key)) continue;
     const value = data[key];
-    if (['totalInvestment', 'agencyFee', 'stampTaxDue', 'stampTaxPaid', 'contractAmount'].includes(key)) {
+    if (['totalInvestment', 'agencyFee', 'stampTaxDue', 'stampTaxPaid', 'contractAmount',
+      'paymentRatio1', 'paymentRatio2', 'paymentRatio3',
+      'paymentAmount1', 'paymentAmount2', 'paymentAmount3'].includes(key)) {
       patch[column] = normalizeNumber(value);
     } else if (key === 'copies') {
       patch[column] = normalizeInteger(value);
-    } else if (['isConsolidatedTax', 'isPayment', 'isFramework', 'isProcedural'].includes(key)) {
+    } else if (['isConsolidatedTax', 'isPayment', 'isFramework', 'isProcedural', 'isEstimated'].includes(key)) {
       patch[column] = normalizeBoolean(value);
     } else if (key === 'creditCodes') {
       patch[column] = JSON.stringify(Array.isArray(value) ? value : []);
@@ -352,7 +434,7 @@ function insertContract(data, source = 'manual') {
   const id = data.id || crypto.randomUUID();
   const seqNo = Number.isInteger(Number(data.seqNo)) && Number(data.seqNo) > 0
     ? Number(data.seqNo)
-    : generateSeqNo(db);
+    : generateSeqNo(db, patch.company || data.company || '');
   const now = new Date().toISOString();
 
   const values = {
@@ -383,6 +465,24 @@ contract_amount: patch.contract_amount ?? null,
     is_procedural: patch.is_procedural ?? 0,
     department_id: data.departmentId || patch.department_id || null,
     source: data.source || source,
+    company: patch.company || data.company || '',
+    province: patch.province || data.province || '',
+    party_a: patch.party_a || '',
+    party_b: patch.party_b || '',
+    party_c: patch.party_c || '',
+    archive_by: patch.archive_by || '',
+    fee_payer: patch.fee_payer || '',
+    fee_rate: patch.fee_rate || '',
+    is_estimated: patch.is_estimated ?? 0,
+    payment_ratio_1: patch.payment_ratio_1 ?? null,
+    payment_ratio_2: patch.payment_ratio_2 ?? null,
+    payment_ratio_3: patch.payment_ratio_3 ?? null,
+    payment_amount_1: patch.payment_amount_1 ?? null,
+    payment_amount_2: patch.payment_amount_2 ?? null,
+    payment_amount_3: patch.payment_amount_3 ?? null,
+    payment_note_1: patch.payment_note_1 || '',
+    payment_note_2: patch.payment_note_2 || '',
+    payment_note_3: patch.payment_note_3 || '',
     legacy_sheet: data.legacySheet || null,
     legacy_row: data.legacyRow ?? null,
     legacy_extra: data.legacyExtra
@@ -402,6 +502,11 @@ contract_amount: patch.contract_amount ?? null,
       agency_fee, stamp_tax_due, stamp_tax_paid, copies, archive_date,
 is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
       parent_contract_id, is_payment, is_framework, is_procedural, department_id, source,
+      company, province, party_a, party_b, party_c, archive_by,
+      fee_payer, fee_rate, is_estimated,
+      payment_ratio_1, payment_ratio_2, payment_ratio_3,
+      payment_amount_1, payment_amount_2, payment_amount_3,
+      payment_note_1, payment_note_2, payment_note_3,
       legacy_sheet, legacy_row, legacy_extra, created_by, created_by_name, created_at, updated_at
     ) VALUES (
       @id, @seq_no, @name, @counterparty, @total_investment,
@@ -410,6 +515,11 @@ is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
       @agency_fee, @stamp_tax_due, @stamp_tax_paid, @copies, @archive_date,
       @is_consolidated_tax, @credit_code_raw, @credit_codes, @contract_amount,
       @parent_contract_id, @is_payment, @is_framework, @is_procedural, @department_id, @source,
+      @company, @province, @party_a, @party_b, @party_c, @archive_by,
+      @fee_payer, @fee_rate, @is_estimated,
+      @payment_ratio_1, @payment_ratio_2, @payment_ratio_3,
+      @payment_amount_1, @payment_amount_2, @payment_amount_3,
+      @payment_note_1, @payment_note_2, @payment_note_3,
       @legacy_sheet, @legacy_row, @legacy_extra, @created_by, @created_by_name, @created_at, @updated_at
     )
   `).run(values);
@@ -517,7 +627,9 @@ function listContracts({
   missingCredit = false,
   frameworkOnly = false,
   isPrivileged = false,
-  departmentId = ''
+  departmentId = '',
+  company = '',
+  province = ''
 } = {}) {
   const db = getDb();
   const offset = (Math.max(1, page) - 1) * Math.max(1, pageSize);
@@ -525,14 +637,28 @@ function listContracts({
   const conditions = [];
   const params = [];
 
-  // 可见范围：管理员全部；业务仅本部门 + 无部门归属的历史合同（1037 条导入数据无部门）
+  // 可见范围：特权全部；其余按「公司+省份→部门」规则推导（历史未归属合同全员可见）
   if (!isPrivileged) {
-    conditions.push("(c.department_id IS NULL OR c.department_id = '' OR c.department_id = ?)");
-    params.push(departmentId || '');
+    try {
+      const vis = require('../utils/departmentRules').buildContractVisibilityRule(departmentId || '');
+      conditions.push(vis.sql);
+      params.push(...vis.params);
+    } catch (e) {
+      conditions.push("(c.department_id IS NULL OR c.department_id = '' OR c.department_id = ?)");
+      params.push(departmentId || '');
+    }
+  }
+  if (company) {
+    conditions.push('c.company = ?');
+    params.push(String(company));
+  }
+  if (province) {
+    conditions.push('c.province = ?');
+    params.push(String(province));
   }
 
-if (search) {
-    const sc = buildSearchCondition(search, ['c.name', 'c.counterparty', 'c.nature_raw']);
+  if (search) {
+    const sc = buildSearchCondition(search, ['c.name', 'c.counterparty', 'c.nature_raw', 'c.party_a', 'c.party_b', 'c.party_c']);
     if (sc) {
       conditions.push(sc.condition);
       params.push(...sc.params);
