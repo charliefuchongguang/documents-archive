@@ -100,6 +100,17 @@ function initDatabase() {
         updated_at TEXT DEFAULT (datetime('now'))
       );
 
+      CREATE TABLE IF NOT EXISTS department_rules (
+        id TEXT PRIMARY KEY,
+        scope_type TEXT NOT NULL,
+        scope_value TEXT NOT NULL,
+        department_id TEXT NOT NULL,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(scope_type, scope_value),
+        FOREIGN KEY (department_id) REFERENCES departments(id)
+      );
+
       CREATE TABLE IF NOT EXISTS project_categories (
         id TEXT PRIMARY KEY,
         code TEXT NOT NULL UNIQUE,
@@ -139,6 +150,52 @@ function initDatabase() {
         year TEXT NOT NULL,
         current_seq INTEGER DEFAULT 0,
         PRIMARY KEY (year)
+      );
+
+      -- 财务流水（项目看板）：只追加不覆盖，冲正走负数条目关联原流水
+      CREATE TABLE IF NOT EXISTS finance_flows (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        flow_type TEXT NOT NULL,            -- invoice(开票) / receipt(到账) / cost(成本)
+        category_key TEXT NOT NULL,         -- finance_categories.key
+        amount_cents INTEGER NOT NULL,      -- 金额（分），1 万元 = 1,000,000 分
+        occur_date TEXT NOT NULL,           -- 发生日期 YYYY-MM-DD
+        remark TEXT DEFAULT '',
+        reversal_of TEXT,                   -- 冲正条目指向原流水 id
+        reversed_by TEXT,                   -- 原流水被冲正时指向冲正条目 id
+        created_by TEXT,
+        created_by_name TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+
+      -- 费用类别字典（可扩展）
+      CREATE TABLE IF NOT EXISTS finance_categories (
+        key TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        flow_types TEXT NOT NULL DEFAULT 'invoice,receipt', -- 适用发生类型 CSV
+        summary_scope TEXT NOT NULL DEFAULT 'income',       -- income | cost | single | auto
+        sort_order INTEGER DEFAULT 0,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now'))
+      );
+
+      -- 合同台账上传的合同文件（仅用于提取回款条款与留痕）
+      CREATE TABLE IF NOT EXISTS contract_files (
+        id TEXT PRIMARY KEY,
+        contract_id TEXT,
+        file_name TEXT DEFAULT '',
+        local_path TEXT DEFAULT '',
+        uploaded_by TEXT,
+        uploaded_by_name TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+
+      -- 项目看板配置（键值 JSON：节点模板 / 时间推断规则 / 建议关注缓冲天数）
+      CREATE TABLE IF NOT EXISTS board_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT DEFAULT (datetime('now'))
       );
 
       CREATE TABLE IF NOT EXISTS mineru_tasks (
@@ -268,6 +325,15 @@ function initDatabase() {
     // 服务类型展示名对齐线框：招标代理 / 造价咨询 / 咨询
     migrateProjectCategoryNaming(db);
 
+    // 部门种子 + 地域/分类→部门规则 + 项目部门回填
+    migrateDepartmentRulesData(db);
+
+    // 费用类别字典种子（财务流水）
+    migrateFinanceSeed(db);
+
+    // 项目看板配置种子（节点模板 / 时间推断规则 / 提示缓冲）
+    migrateBoardSettingsSeed(db);
+
     // 清理历史 NAS 遗留字段（已弃用 NAS 存储）
     migrateDropLegacyNasColumns(db);
 
@@ -310,7 +376,10 @@ function migrateUserManagementData(db) {
   // 预置角色
   const roleSeeds = [
     { code: 'admin', name: '管理员', description: '系统管理员', isSystem: 1 },
-    { code: 'user', name: '普通用户', description: '普通业务用户', isSystem: 1 }
+    { code: 'user', name: '普通用户', description: '普通业务用户', isSystem: 1 },
+    { code: 'finance', name: '财务', description: '项目看板全部只读 + 财务工作台流水录入', isSystem: 1 },
+    { code: 'dept_head', name: '部门长', description: '仅本部门（按地域/分类规则推导）项目可见', isSystem: 1 },
+    { code: 'exec', name: '公司领导', description: '全公司项目只读', isSystem: 1 }
   ];
   const roleIds = {};
   for (const seed of roleSeeds) {
@@ -514,6 +583,144 @@ function migrateDropMasterProjects(db) {
       console.warn(`[数据库] 删除 ${table} 失败（可忽略）:`, e.message);
     }
   }
+}
+
+/**
+ * 部门种子 + 地域/分类 → 部门规则种子 + 现有项目部门回填
+ * 规则表由管理员在后台维护；每次启动幂等执行
+ * @param {import('better-sqlite3').Database} db
+ */
+function migrateDepartmentRulesData(db) {
+  const crypto = require('crypto');
+  let rulesMeta;
+  try {
+    rulesMeta = require('../utils/departmentRules');
+  } catch (e) {
+    console.warn('[数据库] 部门规则模块加载失败:', e.message);
+    return;
+  }
+  const { DEPARTMENT_SEEDS, REGION_RULE_SEEDS, CATEGORY_RULE_SEEDS } = rulesMeta;
+
+  // 1. 部门种子（同名优先复用已有 id）
+  const deptIdMap = {};
+  for (const seed of DEPARTMENT_SEEDS) {
+    const byId = db.prepare('SELECT id FROM departments WHERE id = ?').get(seed.id);
+    if (byId) { deptIdMap[seed.id] = byId.id; continue; }
+    const byName = db.prepare('SELECT id FROM departments WHERE name = ?').get(seed.name);
+    if (byName) { deptIdMap[seed.id] = byName.id; continue; }
+    try {
+      db.prepare('INSERT INTO departments (id, name, description, sort_order) VALUES (?, ?, ?, ?)').run(
+        seed.id, seed.name, seed.description || '', seed.sortOrder || 0
+      );
+      deptIdMap[seed.id] = seed.id;
+    } catch (e) {
+      const fallback = db.prepare('SELECT id FROM departments WHERE name = ?').get(seed.name);
+      deptIdMap[seed.id] = fallback?.id || seed.id;
+    }
+  }
+
+  // 2. 规则种子（已存在不覆盖，管理员改动保留）
+  const insertRule = db.prepare(`
+    INSERT OR IGNORE INTO department_rules (id, scope_type, scope_value, department_id)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const seed of REGION_RULE_SEEDS) {
+    const deptId = deptIdMap[seed.departmentId] || seed.departmentId;
+    insertRule.run(crypto.randomUUID(), 'region', seed.province, deptId);
+  }
+  for (const seed of CATEGORY_RULE_SEEDS) {
+    const deptId = deptIdMap[seed.departmentId] || seed.departmentId;
+    insertRule.run(crypto.randomUUID(), 'category', seed.categoryCode, deptId);
+  }
+  try {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_department_rules_dept ON department_rules(department_id)');
+  } catch (e) { /* 忽略 */ }
+
+  // 3. 现有项目部门回填（按规则推导；未命中规则的保持原值）
+  try {
+    const rules = db.prepare('SELECT scope_type, scope_value, department_id FROM department_rules').all();
+    const catMap = new Map(rules.filter((r) => r.scope_type === 'category').map((r) => [r.scope_value, r.department_id]));
+    const regMap = new Map(rules.filter((r) => r.scope_type === 'region').map((r) => [r.scope_value, r.department_id]));
+    const projects = db.prepare(`
+      SELECT p.id, p.region, c.code AS category_code
+      FROM projects p
+      LEFT JOIN project_categories c ON c.id = p.category_id
+    `).all();
+    const upd = db.prepare('UPDATE projects SET department_id = ? WHERE id = ?');
+    const tx = db.transaction(() => {
+      for (const p of projects) {
+        const code = p.category_code || '';
+        let deptId = null;
+        if (code && catMap.has(code)) deptId = catMap.get(code);
+        else if (p.region && regMap.has(p.region)) deptId = regMap.get(p.region);
+        if (deptId) upd.run(deptId, p.id);
+      }
+    });
+    tx();
+  } catch (e) {
+    console.warn('[数据库] 项目部门规则回填失败:', e.message);
+  }
+}
+
+/**
+ * 项目看板配置种子
+ * - node_templates：招标代理 7 节点（可改展示名/责任人）；造价、咨询留空待业务确认
+ * - time_rules：节点时间推断规则（可配置）
+ * - watch_buffer_days：「建议关注」缓冲天数（超过预期日期 N 天才提示）
+ * @param {import('better-sqlite3').Database} db
+ */
+function migrateBoardSettingsSeed(db) {
+  const nodeTemplates = {
+    tender: [
+      { key: 'apply_no', label: '申请项目编号', owner: '' },
+      { key: 'preparation', label: '前期工作', owner: '' },
+      { key: 'announce', label: '发公告', owner: '' },
+      { key: 'bid_open', label: '开标 / 评标', owner: '' },
+      { key: 'candidate_public', label: '中标候选人公示', owner: '' },
+      { key: 'win_notice', label: '中标通知书', owner: '' },
+      { key: 'payment', label: '回款', owner: '' }
+    ],
+    cost: [],
+    consult: []
+  };
+  const timeRules = [
+    { id: 'rule_announce_bid_open', from: 'announce', to: 'bid_open', days: 20, enabled: true },
+    { id: 'rule_bid_open_public', from: 'bid_open', to: 'candidate_public', days: 3, enabled: true },
+    { id: 'rule_public_win_notice', from: 'candidate_public', to: 'win_notice', days: 5, enabled: true },
+    { id: 'rule_win_notice_payment', from: 'win_notice', to: 'payment', days: 30, enabled: true }
+  ];
+  const insert = db.prepare("INSERT OR IGNORE INTO board_settings (key, value) VALUES (?, ?)");
+  try {
+    insert.run('board.node_templates', JSON.stringify(nodeTemplates));
+    insert.run('board.time_rules', JSON.stringify(timeRules));
+    insert.run('board.watch_buffer_days', '0');
+  } catch (e) { /* 忽略 */ }
+}
+
+/**
+ * 费用类别字典种子（先定 6 类，后续管理员可加）
+ * @param {import('better-sqlite3').Database} db
+ */
+function migrateFinanceSeed(db) {
+  const seeds = [
+    { key: 'bid_doc_fee', name: '标书款', flowTypes: 'invoice,receipt', scope: 'income', sort: 10 },
+    { key: 'agency_fee', name: '代理费', flowTypes: 'invoice,receipt', scope: 'income', sort: 20 },
+    { key: 'deposit', name: '保证金', flowTypes: 'invoice,receipt,refund', scope: 'single', sort: 30 },
+    { key: 'expert_fee', name: '专家费', flowTypes: 'cost', scope: 'cost', sort: 40 },
+    { key: 'travel_fee', name: '差旅费', flowTypes: 'cost', scope: 'cost', sort: 50 },
+    { key: 'other', name: '其他', flowTypes: 'invoice,receipt,cost', scope: 'auto', sort: 60 }
+  ];
+  const stmt = db.prepare(`
+    INSERT OR IGNORE INTO finance_categories (key, name, flow_types, summary_scope, sort_order)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const s of seeds) {
+    try { stmt.run(s.key, s.name, s.flowTypes, s.scope, s.sort); } catch (e) { /* 忽略 */ }
+  }
+  try {
+    db.exec('CREATE INDEX IF NOT EXISTS idx_finance_flows_project ON finance_flows(project_id, occur_date)');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_finance_flows_date ON finance_flows(occur_date)');
+  } catch (e) { /* 忽略 */ }
 }
 
 /**

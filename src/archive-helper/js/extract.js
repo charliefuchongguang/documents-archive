@@ -17,6 +17,7 @@ window.Extract = {
 需要提取的字段：
 - announceDate: 公告时间，返回 YYYY-MM-DD 格式
 - announceMedia: 公告发布的媒体/平台名称
+- bidOpeningDate: 开标时间/投标文件递交截止时间（公告中载明的开标日期或「某年某月某日某时开标」），返回 YYYY-MM-DD 格式；未找到返回 null
 - entrustAmount: 最高限价/最高投标限价金额（写入委托金额字段）。仅当文档明确出现「最高限价」「最高投标限价」「最高限价金额」「招标控制价」等表述时提取，返回纯数字（万元）。禁止使用合同金额、中标金额、投标报价、总投资、代理服务费或其它金额；未找到最高限价时必须返回 null
 
 规则：
@@ -26,7 +27,7 @@ window.Extract = {
 4. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"announceDate":"...","announceMedia":"...","entrustAmount":null}
+{"announceDate":"...","announceMedia":"...","bidOpeningDate":null,"entrustAmount":null}
 
 文档内容：
 {{content}}`,
@@ -157,16 +158,23 @@ window.Extract = {
 - techManager: 技术负责人姓名
 - otherMembers: 其他参与人员姓名（多人用顿号、逗号分隔）
 - totalInvestment: 项目总投资（整个建设项目的投资规模），返回纯数字（万元）。仅当文档明确写明「项目总投资」「工程总投资」「总投资」等时提取；禁止使用合同金额、代理服务费、委托金额、中标金额等替代；未找到返回 null
+- feePayer: 向谁收费，必须从 ["招标人","中标人","其他"] 中选择；未载明返回 null
+- feeRate: 费率/打折（如「中标额×0.80%」「按国家标准下浮20%」），保留原文；未找到返回 null
+- isEstimated: 是否为估算金额（框架协议/未明确金额而按估算填报时返回「是」，否则返回「否」）
+- paymentRatio1/2/3: 第1/2/3期付款比例（只返回数字，如 30 表示 30%）；没有该期返回 null
+- paymentAmount1/2/3: 第1/2/3期付款金额（万元，纯数字）；没有该期返回 null
+- paymentNote1/2/3: 第1/2/3期付款条件/说明（如「合同签订后」「提交成果后」「中标通知书发出后」）；没有返回 null
 
 规则：
 1. 如果某个字段在文档中未找到，返回 null
 2. 日期优先返回 YYYY-MM-DD；委托时间在文档只有年月/年份时可返回 YYYY-MM / YYYY
-3. 金额统一返回纯数字（万元），不要带单位；除 totalInvestment 外不要提取其它金额字段
-4. 不要提取联系人及电话（无论业主还是代理）
-5. 只返回 JSON，不要任何解释文字
+3. 金额统一返回纯数字（万元），不要带单位；除 totalInvestment 与各期付款金额外不要提取其它金额字段（不得用合同金额替代 totalInvestment）
+4. 付款条款按合同「支付方式/付款方式/结算」条款拆分为最多 3 期；未分期的可填第 1 期
+5. 不要提取联系人及电话（无论业主还是代理）
+6. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"contractName":"...","entrustDate":"...","totalInvestment":null,...}
+{"contractName":"...","entrustDate":"...","totalInvestment":null,"feePayer":null,"feeRate":null,"isEstimated":"否","paymentRatio1":null,"paymentAmount1":null,"paymentNote1":null,"paymentRatio2":null,"paymentAmount2":null,"paymentNote2":null,"paymentRatio3":null,"paymentAmount3":null,"paymentNote3":null,...}
 
 文档内容：
 {{content}}`,
@@ -369,16 +377,23 @@ window.Extract = {
 - techManager: 合同载明的技术负责人姓名；未载明返回 null
 - otherMembers: 合同载明的其他参与人员姓名（多人用顿号、逗号分隔）；未载明返回 null
 - consultServiceContent: 咨询内容/委托服务范围（根据合同"服务范围/委托内容/咨询内容"条款归纳，如「PPP项目一案二评（实施方案、物有所值评价、财政承受能力论证）」等）
+- feePayer: 向谁收费，必须从 ["招标人","中标人","其他"] 中选择；未载明返回 null
+- feeRate: 费率/打折（如「中标额×0.80%」「按国家标准下浮20%」），保留原文；未找到返回 null
+- isEstimated: 是否为估算金额（框架协议/未明确金额而按估算填报时返回「是」，否则返回「否」）
+- paymentRatio1/2/3: 第1/2/3期付款比例（只返回数字，如 30 表示 30%）；没有该期返回 null
+- paymentAmount1/2/3: 第1/2/3期付款金额（万元，纯数字）；没有该期返回 null
+- paymentNote1/2/3: 第1/2/3期付款条件/说明（如「合同签订后」「提交成果后」）；没有返回 null
 
 规则：
 1. 如果 isInternal 为 true，其余字段仍尽量按原文提取，但 clientUnit/contractName/contractAmount/entrustDate/projectManager/techManager/otherMembers 如属于内部委托关系则返回 null
 2. 如果某个字段在文档中未找到，返回 null
 3. 日期统一返回 YYYY-MM-DD 格式，金额统一返回纯数字（万元），不要带单位
 4. 人员姓名只填姓名，不要附加职务说明
-5. 只返回 JSON，不要任何解释文字
+5. 付款条款按合同「支付方式/付款方式/结算」条款拆分为最多 3 期；未分期的可填第 1 期
+6. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"isInternal":false,"contractName":"...","clientUnit":"...","contractAmount":null,"entrustDate":null,"projectName":"...","projectManager":null,"techManager":null,"otherMembers":null,"consultServiceContent":"..."}
+{"isInternal":false,"contractName":"...","clientUnit":"...","contractAmount":null,"entrustDate":null,"projectName":"...","projectManager":null,"techManager":null,"otherMembers":null,"consultServiceContent":"...","feePayer":null,"feeRate":null,"isEstimated":"否","paymentRatio1":null,"paymentAmount1":null,"paymentNote1":null,"paymentRatio2":null,"paymentAmount2":null,"paymentNote2":null,"paymentRatio3":null,"paymentAmount3":null,"paymentNote3":null}
 
 文档内容：
 {{content}}`,
@@ -438,12 +453,16 @@ window.Extract = {
 
   /** 各类文档可提取的字段列表 */
   DOC_TYPE_FIELDS: {
-    tender_notice: ['announceDate', 'announceMedia', 'entrustAmount'],
+    tender_notice: ['announceDate', 'announceMedia', 'bidOpeningDate', 'entrustAmount'],
     tender_doc: ['tenderDocNo', 'projectType', 'province', 'industry', 'projectName', 'tenderType', 'tenderMethod', 'orgMode', 'buildType', 'mileage', 'roadLevel', 'projectOverview', 'totalInvestment', 'entrustAmount', 'tenderUnit', 'contactInfo', 'segments', 'segmentEntrustAmounts'],
     win_notice: ['projectName', 'winUnit', 'winAmount', 'winNoticeDate', 'sealUnit', 'tenderUnit', 'segmentName'],
     win_public: ['projectName', 'publicDate', 'winUnit', 'segmentName'],
     evaluation: ['projectManager', 'techManager', 'otherMembers', 'evalDate', 'tenderUnit', 'contactInfo', 'segmentName'],
-    contract: ['contractName', 'entrustDate', 'projectManager', 'techManager', 'otherMembers', 'totalInvestment'],
+    contract: ['contractName', 'entrustDate', 'projectManager', 'techManager', 'otherMembers', 'totalInvestment',
+      'feePayer', 'feeRate', 'isEstimated',
+      'paymentRatio1', 'paymentAmount1', 'paymentNote1',
+      'paymentRatio2', 'paymentAmount2', 'paymentNote2',
+      'paymentRatio3', 'paymentAmount3', 'paymentNote3'],
     cost_contract: ['projectName', 'industry', 'costServiceContent', 'contractName', 'contractAmount', 'clientUnit', 'entrustDate', 'projectManager', 'techManager', 'otherMembers', 'mileage', 'roadLevel', 'projectOverview'],
     cost_result: ['projectName', 'industry', 'costServiceContent', 'costAmount', 'mileage', 'roadLevel', 'projectOverview'],
     cost_raw_material: ['projectName', 'industry', 'costServiceContent', 'costAmount', 'mileage', 'roadLevel', 'projectOverview'],
@@ -452,7 +471,11 @@ window.Extract = {
     cost_return_visit: ['projectName', 'costServiceContent', 'clientUnit'],
     // PPP咨询类
     consult_report: ['projectName', 'province', 'industry', 'totalInvestment', 'mileage', 'roadLevel', 'tenderUnit', 'projectOverview', 'consultServiceContent', 'deliverableDate'],
-    consult_contract: ['contractName', 'clientUnit', 'contractAmount', 'entrustDate', 'projectName', 'projectManager', 'techManager', 'otherMembers', 'consultServiceContent'],
+    consult_contract: ['contractName', 'clientUnit', 'contractAmount', 'entrustDate', 'projectName', 'projectManager', 'techManager', 'otherMembers', 'consultServiceContent',
+      'feePayer', 'feeRate', 'isEstimated',
+      'paymentRatio1', 'paymentAmount1', 'paymentNote1',
+      'paymentRatio2', 'paymentAmount2', 'paymentNote2',
+      'paymentRatio3', 'paymentAmount3', 'paymentNote3'],
     consult_report_record: ['projectName', 'deliverableDate', 'projectManager', 'techManager', 'otherMembers'],
     consult_early_work: ['projectName', 'province', 'industry', 'totalInvestment', 'mileage', 'roadLevel', 'projectOverview']
   },
@@ -492,6 +515,7 @@ window.Extract = {
     tenderUnit: { evaluation: 1, consult_report: 2, tender_doc: 2, consult_comparison_doc: 2, win_notice: 3, contract: 4, consult_contract: 4, tender_notice: 5, win_public: 6 },
     contactInfo: { evaluation: 1, tender_doc: 2, consult_comparison_doc: 2, win_notice: 3, contract: 4, tender_notice: 5, win_public: 6 },
     evalDate: { evaluation: 1 },
+    bidOpeningDate: { tender_notice: 1 },
     // 造价咨询：合同负责合同类字段，成果文件负责造价/概况类字段
     projectName: {
       consult_report: 1, consult_comparison_doc: 2, consult_contract: 3, consult_report_record: 4,
@@ -537,7 +561,19 @@ window.Extract = {
     otherMembers: {
       consult_contract: 1, consult_report_record: 2, evaluation: 3,
       cost_contract: 1, cost_process: 2, cost_evaluation: 3
-    }
+    },
+    feePayer: { consult_contract: 1, contract: 1 },
+    feeRate: { consult_contract: 1, contract: 1 },
+    isEstimated: { consult_contract: 1, contract: 1 },
+    paymentRatio1: { consult_contract: 1, contract: 1 },
+    paymentAmount1: { consult_contract: 1, contract: 1 },
+    paymentNote1: { consult_contract: 1, contract: 1 },
+    paymentRatio2: { consult_contract: 1, contract: 1 },
+    paymentAmount2: { consult_contract: 1, contract: 1 },
+    paymentNote2: { consult_contract: 1, contract: 1 },
+    paymentRatio3: { consult_contract: 1, contract: 1 },
+    paymentAmount3: { consult_contract: 1, contract: 1 },
+    paymentNote3: { consult_contract: 1, contract: 1 }
   },
 
   /**

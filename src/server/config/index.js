@@ -42,6 +42,11 @@ function resolveMineruBaseUrl() {
 
 const mineruBaseUrl = resolveMineruBaseUrl();
 
+// MinerU 4.x（V1 Router，/v1/tasks 协议）与 3.x（/tasks 协议）两套服务均可调用
+// 默认走 4.x；MINERU_API_VERSION=3 可回退旧协议
+const mineruApiVersion = String(process.env.MINERU_API_VERSION || '4').trim() === '3' ? '3' : '4';
+const mineruV4BaseUrl = String(process.env.MINERU_V4_BASE_URL || 'http://192.168.3.6:8100').trim().replace(/\/+$/, '');
+
 module.exports = {
   // 服务配置
   port: process.env.PORT || 3000,
@@ -55,6 +60,16 @@ module.exports = {
 
   // MineRU 异步任务 API（对齐 hegui mineru：POST/GET /tasks，替换原 file_parse）
   mineru: {
+    /** '4' = MinerU V1 Router（4.x，默认）；'3' = 旧版 /tasks 异步接口 */
+    apiVersion: mineruApiVersion,
+    /** 4.x 服务地址（内网 http://192.168.3.6:8100；外网 https://api.bjzcc.cn:60443/mineru4-api） */
+    v4BaseUrl: mineruV4BaseUrl,
+    /** 4.x 解析档位：flash / basic / standard（PDF/图片生效；原生文档固定 flash） */
+    v4Tier: process.env.MINERU_V4_TIER || 'standard',
+    /** 4.x 输出格式（default → 完整 ZIP，含 markdown.md / markdown_zcc.md） */
+    v4OutputFormats: ['default'],
+    /** 4.x 优先读取 markdown_zcc.md（含页锚点/图片 OCR），否则 markdown.md */
+    v4PreferZcc: String(process.env.MINERU_V4_PREFER_ZCC || 'true').toLowerCase() !== 'false',
     baseUrl: mineruBaseUrl,
     /** @deprecated 兼容旧引用：指向 {baseUrl}/tasks */
     parseUrl: process.env.MINERU_PARSE_URL || `${mineruBaseUrl}/tasks`,

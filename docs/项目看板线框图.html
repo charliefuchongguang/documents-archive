@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>项目看板 · 低保真线框图</title>
+<style>
+  :root {
+    --g0: #ffffff;
+    --g1: #f7f7f7;
+    --g2: #eeeeee;
+    --g3: #e0e0e0;
+    --g4: #cccccc;
+    --g5: #999999;
+    --g6: #666666;
+    --g7: #333333;
+    --g8: #1a1a1a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--g2);
+    color: var(--g7);
+    font-size: 13px;
+    line-height: 1.6;
+    padding: 32px 24px 64px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+
+  /* 文档头 */
+  .doc-head {
+    border-bottom: 2px solid var(--g8);
+    padding-bottom: 12px;
+    margin-bottom: 28px;
+  }
+  .doc-head h1 { font-size: 22px; font-weight: 600; color: var(--g8); letter-spacing: .5px; }
+  .doc-head .meta { color: var(--g6); font-size: 12px; margin-top: 6px; }
+
+  /* 章节 */
+  section { margin-bottom: 44px; }
+  .sec-head {
+    display: flex; align-items: baseline; gap: 10px;
+    margin-bottom: 12px; padding-bottom: 6px;
+    border-bottom: 1px solid var(--g4);
+  }
+  .sec-head .no {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 12px; color: var(--g0); background: var(--g7);
+    padding: 1px 7px; border-radius: 2px;
+  }
+  .sec-head h2 { font-size: 16px; font-weight: 600; color: var(--g8); }
+  .sec-head .who { font-size: 12px; color: var(--g5); margin-left: auto; }
+  .sec-note { color: var(--g6); font-size: 12px; margin-bottom: 12px; }
+
+  /* 画板 */
+  .board {
+    background: var(--g0);
+    border: 1px solid var(--g4);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .board + .board { margin-top: 16px; }
+  .board-label {
+    background: var(--g3); border-bottom: 1px solid var(--g4);
+    padding: 5px 12px; font-size: 12px; color: var(--g7); font-weight: 600;
+  }
+
+  /* 顶栏 */
+  .topbar {
+    display: flex; align-items: center; gap: 16px;
+    padding: 9px 14px; border-bottom: 1px solid var(--g3);
+    background: var(--g1);
+  }
+  .topbar .logo { font-weight: 600; color: var(--g8); }
+  .topbar .nav { display: flex; gap: 4px; }
+  .topbar .nav span {
+    padding: 3px 10px; border-radius: 2px; color: var(--g6); font-size: 12px;
+  }
+  .topbar .nav span.on { background: var(--g7); color: var(--g0); }
+  .topbar .right { margin-left: auto; display: flex; gap: 8px; align-items: center; color: var(--g6); font-size: 12px; }
+  .avatar { width: 22px; height: 22px; border-radius: 50%; background: var(--g4); display: inline-block; }
+
+  /* 工具条 */
+  .toolbar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 9px 14px; border-bottom: 1px solid var(--g3);
+  }
+  .btn {
+    border: 1px solid var(--g4); background: var(--g0); color: var(--g7);
+    padding: 4px 11px; border-radius: 2px; font-size: 12px;
+  }
+  .btn.primary { background: var(--g7); color: var(--g0); border-color: var(--g7); }
+  .btn.ghost { border-style: dashed; color: var(--g5); }
+  .select {
+    border: 1px solid var(--g4); background: var(--g1); color: var(--g6);
+    padding: 4px 11px; border-radius: 2px; font-size: 12px;
+  }
+  .select::after { content: ' ▾'; color: var(--g5); }
+  .toolbar .sp { flex: 1; }
+
+  /* 类别分段器 */
+  .seg { display: inline-flex; border: 1px solid var(--g4); border-radius: 2px; overflow: hidden; }
+  .seg span {
+    padding: 4px 11px; font-size: 12px; color: var(--g6);
+    border-right: 1px solid var(--g4); background: var(--g0);
+  }
+  .seg span:last-child { border-right: none; }
+  .seg span.on { background: var(--g7); color: var(--g0); }
+  .seg span.dis { color: var(--g4); background: var(--g1); border-style: dashed; }
+  .seg.wrap { display: flex; flex-wrap: wrap; border: none; gap: 0; }
+  .seg.wrap span {
+    border: 1px solid var(--g4); margin-right: -1px; margin-bottom: -1px;
+  }
+
+  /* 录入表单 */
+  .entry { background: var(--g1); border-bottom: 1px solid var(--g3); padding: 12px 14px 14px; }
+  .entry-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .entry-title { font-size: 12px; font-weight: 600; color: var(--g8); }
+  .entry-hint { font-size: 11px; color: var(--g5); }
+  .entry-hint b { color: var(--g7); }
+  .entry-row { display: flex; gap: 16px; margin-bottom: 12px; align-items: flex-start; }
+  .field { min-width: 150px; }
+  .field.grow { flex: 1; }
+  .field label { display: block; font-size: 11px; color: var(--g6); margin-bottom: 4px; }
+  .field label b { color: var(--g7); }
+  .field-note { font-size: 11px; color: var(--g5); margin-top: 4px; line-height: 1.5; }
+  .input {
+    border: 1px solid var(--g4); background: var(--g0); border-radius: 2px;
+    padding: 5px 9px; font-size: 12px; min-height: 28px;
+    display: flex; align-items: center;
+  }
+  .input .ph { color: var(--g4); }
+  .input .val { color: var(--g8); font-family: ui-monospace, Menlo, monospace; }
+  .input.search { justify-content: space-between; }
+  .input.search .caret { color: var(--g5); }
+  .input.num { min-width: 110px; }
+  .entry-foot {
+    display: flex; align-items: center; gap: 8px;
+    padding-top: 10px; border-top: 1px dashed var(--g4);
+  }
+  .entry-preview { font-size: 12px; color: var(--g6); }
+  .entry-preview b { color: var(--g8); font-family: ui-monospace, Menlo, monospace; }
+
+  /* 统计磁贴 */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; border-bottom: 1px solid var(--g3); }
+  .tile { padding: 12px 14px; border-right: 1px solid var(--g3); }
+  .tile:last-child { border-right: none; }
+  .tile .k { font-size: 11px; color: var(--g5); letter-spacing: .3px; }
+  .tile .v { font-size: 24px; font-weight: 300; color: var(--g8); font-family: ui-monospace, Menlo, monospace; line-height: 1.3; }
+  .tile .d { font-size: 11px; color: var(--g5); }
+  .tile .d b { color: var(--g7); font-weight: 600; }
+
+  /* 表格 */
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th {
+    text-align: left; font-weight: 600; color: var(--g6); font-size: 11px;
+    padding: 8px 12px; background: var(--g1);
+    border-bottom: 1px solid var(--g3); white-space: nowrap;
+  }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--g2); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  tr.focus td { background: #fafafa; }
+  td.num { font-family: ui-monospace, Menlo, monospace; text-align: right; }
+  td.mono { font-family: ui-monospace, Menlo, monospace; color: var(--g6); }
+  .tag {
+    display: inline-block; border: 1px solid var(--g4); color: var(--g6);
+    padding: 0 6px; border-radius: 2px; font-size: 11px; line-height: 18px;
+  }
+  .tag.solid { background: var(--g6); color: var(--g0); border-color: var(--g6); }
+  .tag.dash { border-style: dashed; color: var(--g5); }
+  .tag.cat { border-color: var(--g6); color: var(--g7); font-weight: 600; }
+  .link { color: var(--g7); text-decoration: underline; text-decoration-color: var(--g4); text-underline-offset: 2px; }
+
+  /* 节点条 */
+  .nodes {
+    display: flex; align-items: flex-start; gap: 0;
+    padding: 14px; background: var(--g1); border-bottom: 1px solid var(--g3);
+  }
+  .node { flex: 1; position: relative; padding-right: 8px; min-width: 0; }
+  .node .dot-row { display: flex; align-items: center; }
+  .node .dot {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 1.5px solid var(--g5); background: var(--g0);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px; color: var(--g0); flex-shrink: 0;
+  }
+  .node.done .dot { background: var(--g7); border-color: var(--g7); }
+  .node.done .dot::after { content: '✓'; }
+  .node.watch .dot { border-color: var(--g7); border-width: 2.5px; }
+  .node.watch .dot::after { content: '·'; color: var(--g7); font-weight: 700; font-size: 14px; line-height: 1; }
+  .node .line { flex: 1; height: 1.5px; background: var(--g4); margin: 0 4px; }
+  .node.done .line { background: var(--g7); }
+  .node:last-child .line { display: none; }
+  .node .nm { font-size: 12px; color: var(--g7); margin-top: 5px; font-weight: 600; }
+  .node .mt { font-size: 11px; color: var(--g5); font-family: ui-monospace, Menlo, monospace; }
+  .node .who2 { font-size: 11px; color: var(--g5); }
+  .node.watch .nm { text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--g5); text-underline-offset: 3px; }
+
+  /* 详情布局 */
+  .detail { display: grid; grid-template-columns: 1fr 300px; }
+  .detail .main { border-right: 1px solid var(--g3); }
+  .detail .side { background: var(--g1); }
+  .block { padding: 14px; border-bottom: 1px solid var(--g3); }
+  .block:last-child { border-bottom: none; }
+  .block h3 {
+    font-size: 12px; font-weight: 600; color: var(--g8); margin-bottom: 9px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .block h3 .src {
+    font-size: 10px; font-weight: 400; color: var(--g5);
+    border: 1px dashed var(--g4); padding: 0 5px; border-radius: 2px;
+  }
+  .block h3 .w {
+    font-size: 10px; font-weight: 400; color: var(--g0);
+    background: var(--g6); padding: 0 5px; border-radius: 2px;
+  }
+
+  /* 键值表 */
+  .kv { display: grid; grid-template-columns: 92px 1fr; gap: 5px 12px; font-size: 12px; }
+  .kv dt { color: var(--g5); }
+  .kv dd { color: var(--g7); }
+  .kv dd.mono { font-family: ui-monospace, Menlo, monospace; }
+  .kv dd.ro { font-family: ui-monospace, Menlo, monospace; color: var(--g7); }
+  .kv dt.ro { color: var(--g5); }
+
+  /* 行内编辑（仅工作台） */
+  .inline-edit {
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px dashed var(--g4); background: var(--g0);
+    padding: 1px 7px; border-radius: 2px; min-width: 78px;
+    font-family: ui-monospace, Menlo, monospace; color: var(--g7);
+  }
+  .inline-edit.empty { color: var(--g5); }
+  .inline-edit::after { content: '✎'; color: var(--g4); font-size: 10px; }
+
+  /* 进度条 */
+  .bar { height: 5px; background: var(--g3); border-radius: 1px; overflow: hidden; display: inline-block; width: 64px; vertical-align: middle; }
+  .bar i { display: block; height: 100%; background: var(--g7); }
+
+  /* 保证金单列块 */
+  .deposit {
+    border: 1px dashed var(--g4); background: var(--g0);
+    border-radius: 2px; padding: 8px 10px;
+  }
+  .deposit-k { font-size: 11px; color: var(--g6); }
+  .deposit-v { font-family: ui-monospace, Menlo, monospace; font-size: 15px; color: var(--g7); line-height: 1.4; }
+  .deposit-n { font-size: 11px; color: var(--g5); }
+  .deposit-n b { color: var(--g7); }
+
+  /* 分批付款 */
+  .batches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .batch { border: 1px solid var(--g3); border-radius: 2px; padding: 8px; background: var(--g0); }
+  .batch .bn { font-size: 11px; color: var(--g5); margin-bottom: 3px; }
+  .batch .bv { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--g7); }
+  .batch .bp { font-size: 11px; color: var(--g5); font-family: ui-monospace, Menlo, monospace; }
+  .batch.void { border-style: dashed; background: var(--g1); }
+  .batch.void .bv { color: var(--g5); }
+
+  /* 标注 */
+  .anno {
+    display: flex; gap: 8px; align-items: flex-start;
+    background: var(--g1); border-left: 3px solid var(--g7);
+    padding: 8px 12px; font-size: 12px; color: var(--g6); margin-top: 10px;
+  }
+  .anno b { color: var(--g8); }
+  .anno .n {
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    background: var(--g7); color: var(--g0); padding: 0 5px; border-radius: 2px; flex-shrink: 0;
+  }
+
+  /* 说明块 */
+  .spec {
+    background: var(--g0); border: 1px solid var(--g4); border-radius: 3px;
+    padding: 16px 18px; margin-top: 16px;
+  }
+  .spec h4 { font-size: 13px; color: var(--g8); margin-bottom: 10px; }
+  .spec ol, .spec ul { margin-left: 18px; color: var(--g6); font-size: 12px; }
+  .spec li { margin-bottom: 4px; }
+  .spec li b { color: var(--g8); }
+  .spec .two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .spec .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+  code {
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    background: var(--g2); padding: 1px 5px; border-radius: 2px; color: var(--g7);
+  }
+  .tbd {
+    border: 1px dashed var(--g4); background: var(--g1);
+    padding: 10px 12px; font-size: 12px; color: var(--g5);
+  }
+  .tbd b { color: var(--g6); }
+
+  /* 页脚 */
+  .foot {
+    margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--g4);
+    color: var(--g5); font-size: 11px; display: flex; justify-content: space-between;
+  }
+
+  @media (max-width: 900px) {
+    .detail { grid-template-columns: 1fr; }
+    .detail .main { border-right: none; border-bottom: 1px solid var(--g3); }
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    .tile:nth-child(2) { border-right: none; }
+    .spec .two, .spec .three { grid-template-columns: 1fr; }
+    .batches { grid-template-columns: 1fr; }
+    .nodes { overflow-x: auto; }
+    .node { min-width: 120px; }
+    .entry-row { flex-direction: column; gap: 10px; }
+    .field { min-width: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="doc-head">
+    <h1>项目看板 · 低保真线框图</h1>
+    <div class="meta">
+      灰阶线框 · 非视觉稿 &nbsp;|&nbsp; 归档为唯一数据源，看板为只读投影；财务数据由工作台按笔录入流水，详情页只汇总 &nbsp;|&nbsp; 2026-12-16 修订
+    </div>
+  </div>
+
+  <!-- ============ 界面 1 ============ -->
+  <section>
+    <div class="sec-head">
+      <span class="no">01</span>
+      <h2>项目看板总览</h2>
+      <span class="who">财务 / 公司领导 / 部门长</span>
+    </div>
+    <div class="sec-note">
+      项目列表 + 分类别节点进度 + 回款状态。三类项目节点不一样，进度按各自节点数计算。三个角色共用同一份数据，部门长按「省份→部门」规则表过滤。
+    </div>
+
+    <div class="board">
+      <div class="topbar">
+        <span class="logo">项目看板</span>
+        <span class="nav">
+          <span class="on">总览</span>
+          <span>财务工作台</span>
+          <span>节点配置</span>
+        </span>
+        <span class="right">李梦雅 · 财务 <i class="avatar"></i></span>
+      </div>
+
+      <div class="toolbar">
+        <span class="seg">
+          <span class="on">全部类别</span>
+          <span>招标代理</span>
+          <span>造价</span>
+          <span>咨询</span>
+        </span>
+        <span class="select">全部公司</span>
+        <span class="select">全部地域</span>
+        <span class="select">全部部门</span>
+        <span class="select">当前节点</span>
+        <span class="select">回款状态</span>
+        <span class="btn ghost">+ 筛选条件</span>
+        <span class="sp"></span>
+        <span class="btn">已保存视图 ▾</span>
+        <span class="btn primary">导出</span>
+      </div>
+
+      <div class="tiles">
+        <div class="tile">
+          <div class="k">在办项目</div>
+          <div class="v">47</div>
+          <div class="d">招标代理 <b>31</b> · 造价 <b>9</b> · 咨询 <b>7</b></div>
+        </div>
+        <div class="tile">
+          <div class="k">建议关注</div>
+          <div class="v">9</div>
+          <div class="d">较上周 <b>+3</b> · 按推断规则</div>
+        </div>
+        <div class="tile">
+          <div class="k">应收未到账</div>
+          <div class="v">386.5<span style="font-size:13px"> 万</span></div>
+          <div class="d">涉及 <b>23</b> 个项目</div>
+        </div>
+        <div class="tile">
+          <div class="k">本月流水</div>
+          <div class="v">31<span style="font-size:13px"> 笔</span></div>
+          <div class="d">到账 <b>12</b> · 开票 <b>7</b> · 成本 <b>12</b></div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width:26px"><input type="checkbox" disabled></th>
+            <th>项目编号</th>
+            <th>项目名称</th>
+            <th>类别</th>
+            <th>地域 / 部门</th>
+            <th style="width:150px">进度</th>
+            <th>回款条款</th>
+            <th class="num">应收</th>
+            <th class="num">已开票</th>
+            <th class="num">已到账</th>
+            <th class="num">未到账</th>
+            <th class="num">已发生成本</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="focus">
+            <td><input type="checkbox" disabled></td>
+            <td class="mono">ZB-2026-0318</td>
+            <td><span class="link">忻州市发电储能电站项目</span></td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td>山西 / 三部</td>
+            <td><span class="bar"><i style="width:14%"></i></span> <span class="mono" style="font-size:11px;color:var(--g5)">1/7</span></td>
+            <td><span class="tag dash">未关联合同</span></td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td class="num">—</td>
+            <td><span class="tag solid">建议关注 · 前期工作</span></td>
+          </tr>
+          <tr>
+            <td><input type="checkbox" disabled></td>
+            <td class="mono">ZB-2026-0342</td>
+            <td><span class="link">国道三阿公路 331 罗家界至嘉荫段施工总承包</span></td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td>黑龙江 / 一部</td>
+            <td><span class="bar"><i style="width:71%"></i></span> <span class="mono" style="font-size:11px;color:var(--g5)">5/7</span></td>
+            <td>3 期 · 中标人</td>
+            <td class="num">128.00</td>
+            <td class="num">64.00</td>
+            <td class="num">38.40</td>
+            <td class="num">89.60</td>
+            <td class="num">31.20</td>
+            <td><span class="tag">进行中</span></td>
+          </tr>
+          <tr>
+            <td><input type="checkbox" disabled></td>
+            <td class="mono">ZJ-2026-0093</td>
+            <td><span class="link">青海省道 S201 改扩建工程工程量清单编制</span></td>
+            <td><span class="tag cat">造价</span></td>
+            <td>青海 / 二部</td>
+            <td><span class="tag dash">节点待定</span></td>
+            <td>2 期 · 招标人</td>
+            <td class="num">52.00</td>
+            <td class="num">26.00</td>
+            <td class="num">26.00</td>
+            <td class="num">26.00</td>
+            <td class="num">11.40</td>
+            <td><span class="tag">进行中</span></td>
+          </tr>
+          <tr>
+            <td><input type="checkbox" disabled></td>
+            <td class="mono">ZX-2026-0041</td>
+            <td><span class="link">黑龙江某高速项目全过程造价咨询</span></td>
+            <td><span class="tag cat">咨询</span></td>
+            <td>黑龙江 / 一部</td>
+            <td><span class="tag dash">节点待定</span></td>
+            <td>一次性 · 招标人</td>
+            <td class="num">18.00</td>
+            <td class="num">9.00</td>
+            <td class="num">9.00</td>
+            <td class="num">9.00</td>
+            <td class="num">3.60</td>
+            <td><span class="tag">进行中</span></td>
+          </tr>
+          <tr>
+            <td><input type="checkbox" disabled></td>
+            <td class="mono">ZB-2026-0355</td>
+            <td><span class="link">湖南铁道集团开发系统框架协议</span></td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td>湖南 / 四部</td>
+            <td><span class="bar"><i style="width:29%"></i></span> <span class="mono" style="font-size:11px;color:var(--g5)">2/7</span></td>
+            <td><span class="tag dash">框架 · 估算</span></td>
+            <td class="num">10.00</td>
+            <td class="num">10.00</td>
+            <td class="num">10.00</td>
+            <td class="num">0.00</td>
+            <td class="num">2.40</td>
+            <td><span class="tag">进行中</span></td>
+          </tr>
+          <tr>
+            <td><input type="checkbox" disabled></td>
+            <td class="mono">ZB-2026-0361</td>
+            <td><span class="link">鼓楼方电力拆改项目</span></td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td>山西 / 三部</td>
+            <td><span class="bar"><i style="width:100%"></i></span> <span class="mono" style="font-size:11px;color:var(--g5)">7/7</span></td>
+            <td>一次性 · 招标人</td>
+            <td class="num">45.60</td>
+            <td class="num">45.60</td>
+            <td class="num">45.60</td>
+            <td class="num">0.00</td>
+            <td class="num">18.90</td>
+            <td><span class="tag">已完成</span></td>
+          </tr>
+          <tr>
+            <td><input type="checkbox" disabled></td>
+            <td class="mono">ZB-2026-0377</td>
+            <td><span class="link">青海省道 S201 改扩建工程勘察设计</span></td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td>青海 / 二部</td>
+            <td><span class="bar"><i style="width:86%"></i></span> <span class="mono" style="font-size:11px;color:var(--g5)">6/7</span></td>
+            <td>2 期 · 中标人</td>
+            <td class="num">86.00</td>
+            <td class="num">43.00</td>
+            <td class="num">43.00</td>
+            <td class="num">43.00</td>
+            <td class="num">22.10</td>
+            <td><span class="tag">进行中</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="anno">
+      <span class="n">1</span>
+      <div><b>用「建议关注」，不用「逾期」。</b>判定依据是推断出的预期时间，不是业务承诺的计划时间——写「逾期」等于给责任人扣帽子，业务会开始填一个永远不逾期的计划时间来规避。措辞改成提示性的，判断规则不变（推断时间已过、节点未完成）。</div>
+    </div>
+    <div class="anno">
+      <span class="n">2</span>
+      <div><b>三类项目节点不同，进度必须按类别算。</b>招标代理 7 节点已定；造价、咨询的节点模板还没定（财务答应去问业务）。模板未定前，进度列显示「节点待定」而不是 0%——显示 0 会让人以为项目没推进。</div>
+    </div>
+    <div class="anno">
+      <span class="n">3</span>
+      <div><b>类别是列表一级筛选，不是二级分组。</b>财务和领导的第一问题通常是「造价类现在什么情况」，比按地域看更常用。所以放在工具条最左边，做成分段器而不是下拉。</div>
+    </div>
+    <div class="anno">
+      <span class="n">4</span>
+      <div><b>金额列是流水汇总，不是财务手填的字段。</b>应收来自合同回款条款（只读）；已开票、已到账、已发生成本都是工作台流水的汇总值，系统算，不给人填。财务在这里看到的一切都是结果，要改去工作台改。<b>保证金不进这三列</b>——它代收代付，单独统计。</div>
+    </div>
+    <div class="anno">
+      <span class="n">5</span>
+      <div><b>项目编号列必须导出。</b>这是财务不再误立两个项目的关键——编号唯一，财务从看板取数，不用再判断"这两个名字是不是同一个项目"。编号前缀按类别区分（ZB 招标代理 / ZJ 造价 / ZX 咨询），这一条待确认。</div>
+    </div>
+    <div class="anno">
+      <span class="n">6</span>
+      <div><b>框架协议行允许「估算」标记。</b>湖南铁道那个框架协议没有金额，年底要估 10 万报印花税——金额字段不能做成必填阻塞流程。「已保存视图」是财务月报的前置：导出前先存好筛选条件（类别+公司+地域+月份），下个月一键复用。</div>
+    </div>
+  </section>
+
+  <!-- ============ 界面 2 ============ -->
+  <section>
+    <div class="sec-head">
+      <span class="no">02</span>
+      <h2>项目看板详情</h2>
+      <span class="who">全员只读</span>
+    </div>
+    <div class="sec-note">
+      节点条常驻顶部，节点模板随项目类别切换。<b>整个页面没有任何可写区域</b>——项目信息改回归档改，财务数据在财务工作台录入，这里只做展示。
+    </div>
+
+    <div class="board">
+      <div class="topbar">
+        <span class="logo">项目看板</span>
+        <span class="nav">
+          <span>总览</span>
+          <span class="on">项目详情</span>
+          <span>财务工作台</span>
+        </span>
+        <span class="right">李梦雅 · 财务 <i class="avatar"></i></span>
+      </div>
+
+      <div class="toolbar">
+        <span class="btn">← 返回列表</span>
+        <span style="color:var(--g5);font-size:12px">ZB-2026-0342</span>
+        <span style="font-weight:600;color:var(--g8)">国道三阿公路 331 罗家界至嘉荫段施工总承包</span>
+        <span class="tag cat">招标代理</span>
+        <span class="tag">黑龙江 / 一部</span>
+        <span class="tag">中交建设</span>
+        <span class="sp"></span>
+        <span class="btn">查看归档材料</span>
+        <span class="btn">变更记录</span>
+      </div>
+
+      <!-- 节点条 -->
+      <div class="nodes">
+        <div class="node done">
+          <div class="dot-row"><span class="dot"></span><span class="line"></span></div>
+          <div class="nm">申请项目编号</div>
+          <div class="mt">2026-03-18</div>
+          <div class="who2">王青平</div>
+        </div>
+        <div class="node done">
+          <div class="dot-row"><span class="dot"></span><span class="line"></span></div>
+          <div class="nm">前期工作</div>
+          <div class="mt">2026-04-02</div>
+          <div class="who2">小林</div>
+        </div>
+        <div class="node done">
+          <div class="dot-row"><span class="dot"></span><span class="line"></span></div>
+          <div class="nm">发公告</div>
+          <div class="mt">2026-05-20</div>
+          <div class="who2">贾坤</div>
+        </div>
+        <div class="node done">
+          <div class="dot-row"><span class="dot"></span><span class="line"></span></div>
+          <div class="nm">开标 / 评标</div>
+          <div class="mt">2026-06-05</div>
+          <div class="who2">贾坤</div>
+        </div>
+        <div class="node done">
+          <div class="dot-row"><span class="dot"></span><span class="line"></span></div>
+          <div class="nm">中标候选人公示</div>
+          <div class="mt">2026-06-12</div>
+          <div class="who2">贾坤</div>
+        </div>
+        <div class="node watch">
+          <div class="dot-row"><span class="dot"></span><span class="line"></span></div>
+          <div class="nm">中标通知书</div>
+          <div class="mt">预期 2026-06-19</div>
+          <div class="who2">边边 · 建议关注</div>
+        </div>
+        <div class="node">
+          <div class="dot-row"><span class="dot"></span><span class="line"></span></div>
+          <div class="nm">回款</div>
+          <div class="mt">待到账</div>
+          <div class="who2">财务流水驱动</div>
+        </div>
+      </div>
+
+      <div class="detail">
+        <div class="main">
+
+          <div class="block">
+            <h3>回款条款 <span class="src">来自合同台账 · 只读</span></h3>
+            <dl class="kv" style="margin-bottom:12px">
+              <dt>合同编号</dt><dd class="mono">HT-2026-0660</dd>
+              <dt>合同性质</dt><dd><span class="tag">收款合同</span></dd>
+              <dt>向谁收费</dt><dd>中标人</dd>
+              <dt>费率 / 打折</dt><dd class="mono">中标额 × 0.80%</dd>
+              <dt>业主名称</dt><dd>黑龙江省交通运输厅</dd>
+              <dt>付款单位</dt><dd>中交建设（转付）</dd>
+            </dl>
+            <div class="batches">
+              <div class="batch">
+                <div class="bn">第 1 期</div>
+                <div class="bv">38.40 万</div>
+                <div class="bp">30% · 已到账</div>
+              </div>
+              <div class="batch">
+                <div class="bn">第 2 期</div>
+                <div class="bv">38.40 万</div>
+                <div class="bp">30% · 待收</div>
+              </div>
+              <div class="batch">
+                <div class="bn">第 3 期</div>
+                <div class="bv">51.20 万</div>
+                <div class="bp">40% · 待收</div>
+              </div>
+            </div>
+            <div style="margin-top:8px;font-size:11px;color:var(--g5)">
+              期次金额来自合同条款（只读）；「已到账 / 待收」由财务流水的到账记录推导。
+            </div>
+          </div>
+
+          <div class="block">
+            <h3>进度来源材料 <span class="src">归档提取 · 只读</span></h3>
+            <table>
+              <thead><tr><th>节点</th><th>来源材料</th><th>提取时间</th><th>完成时间</th></tr></thead>
+              <tbody>
+                <tr><td>申请项目编号</td><td>招标编号申请单</td><td class="mono">03-18 09:12</td><td class="mono">2026-03-18</td></tr>
+                <tr><td>前期工作</td><td>预算审批单.pdf</td><td class="mono">04-02 14:30</td><td class="mono">2026-04-02</td></tr>
+                <tr><td>发公告</td><td>招标公告.pdf</td><td class="mono">05-20 10:05</td><td class="mono">2026-05-20</td></tr>
+                <tr><td>开标 / 评标</td><td>开标记录 / 评标报告</td><td class="mono">06-05 16:40</td><td class="mono">2026-06-05</td></tr>
+                <tr><td>中标候选人公示</td><td>中标候选人公示.pdf</td><td class="mono">06-12 11:20</td><td class="mono">2026-06-12</td></tr>
+                <tr><td>中标通知书</td><td><span class="tag dash">未上传</span></td><td class="mono">—</td><td class="mono">—</td></tr>
+                <tr><td>回款</td><td><span class="tag dash">由财务流水驱动</span></td><td class="mono">—</td><td class="mono">—</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="block">
+            <h3>归档完整度 <span class="src">来自归档系统 · 只读</span></h3>
+            <div style="display:flex;align-items:center;gap:12px">
+              <span class="bar" style="width:180px"><i style="width:71%"></i></span>
+              <span class="mono" style="color:var(--g7)">15 / 21 项</span>
+              <span style="color:var(--g5);font-size:12px">缺：履约合同、评标报告、交接清单</span>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="side">
+          <div class="block">
+            <h3>财务数据 <span class="src">工作台流水汇总 · 只读</span></h3>
+            <table style="margin-bottom:8px">
+              <thead><tr><th>收入类别</th><th class="num">开票</th><th class="num">到账</th></tr></thead>
+              <tbody>
+                <tr><td>标书款</td><td class="num">2.00</td><td class="num">2.00</td></tr>
+                <tr><td>代理费</td><td class="num">64.00</td><td class="num">38.40</td></tr>
+                <tr><td>其他</td><td class="num">—</td><td class="num">—</td></tr>
+                <tr><td><b>收入合计</b></td><td class="num"><b>66.00</b></td><td class="num"><b>40.40</b></td></tr>
+              </tbody>
+            </table>
+            <table style="margin-bottom:8px">
+              <thead><tr><th>成本类别</th><th class="num">已发生</th></tr></thead>
+              <tbody>
+                <tr><td>专家费</td><td class="num">12.40</td></tr>
+                <tr><td>差旅费</td><td class="num">8.30</td></tr>
+                <tr><td>其他</td><td class="num">10.50</td></tr>
+                <tr><td><b>成本合计</b></td><td class="num"><b>31.20</b></td></tr>
+              </tbody>
+            </table>
+            <div class="deposit">
+              <div class="deposit-k">保证金 · 代收代付</div>
+              <div class="deposit-v"><span class="mono">5.00</span> 万</div>
+              <div class="deposit-n">已收待退，<b>不计入收入与成本</b></div>
+            </div>
+            <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--g4);font-size:11px;color:var(--g5)">
+              共 <b style="color:var(--g7)">14</b> 笔流水 · 最近 2026-11-28 李梦雅<br>
+              金额为流水汇总，流水只追加不覆盖。
+            </div>
+            <div style="margin-top:10px;display:flex;gap:6px">
+              <span class="btn">查看流水明细</span>
+              <span class="btn ghost">去工作台录入 →</span>
+            </div>
+          </div>
+
+          <div class="block">
+            <h3>项目主数据 <span class="src">只读</span></h3>
+            <dl class="kv">
+              <dt>项目编号</dt><dd class="mono">ZB-2026-0342</dd>
+              <dt>项目类别</dt><dd><span class="tag cat">招标代理</span></dd>
+              <dt>所属公司</dt><dd>中交建设</dd>
+              <dt>地域</dt><dd>黑龙江</dd>
+              <dt>归属部门</dt><dd>一部 <span style="color:var(--g5);font-size:11px">（规则表）</span></dd>
+              <dt>项目负责人</dt><dd>王总</dd>
+              <dt>技术负责人</dt><dd>—</dd>
+              <dt>业主</dt><dd>黑龙江省交通运输厅</dd>
+            </dl>
+            <div style="margin-top:10px;font-size:11px;color:var(--g5)">
+              部门由「地域→部门」规则表自动映射，部门调整时改表即可，历史项目自动跟随。
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="anno">
+      <span class="n">7</span>
+      <div><b>节点条常驻顶部，是卡点机制能否落地的关键。</b>任何人任何页面都能看到「现在走到哪、下一步找谁」。建议关注的节点用点状下划线 + 责任人标注，不用颜色区分（灰阶阶段）。</div>
+    </div>
+    <div class="anno">
+      <span class="n">8</span>
+      <div><b>财务数据在详情页只读，不放任何编辑控件。</b>数据来源是财务在工作台逐笔录入的流水，这里只做汇总展示。理由：录入集中在工作台，详情页放开编辑等于多一个写入入口，历史值会互相覆盖。</div>
+    </div>
+    <div class="anno">
+      <span class="n">9</span>
+      <div><b>财务区按「费用类别 × 发生类型」汇总，不放单值字段。</b>逐笔录入后，同一个项目的开票和到账是多笔、多日期。所以这里只给金额汇总，日期和笔数去「流水明细」看——单值区展示多值字段必然歧义（展示哪一笔？）。</div>
+    </div>
+    <div class="anno">
+      <span class="n">10</span>
+      <div><b>流水只追加不覆盖，录错走冲正。</b>部门长说年底对不上账就是因为财务调账（自己记得 10 万变 15 万）。系统按发生日期如实记录，调账走独立冲正条目，两边账才能对上。</div>
+    </div>
+    <div class="anno">
+      <span class="n">11</span>
+      <div><b>整页标「只读」，改数据只能回归档改。</b>看板是投影不是数据源——这条守住了，看板和归档永远不会打架。</div>
+    </div>
+    <div class="anno">
+      <span class="n">12</span>
+      <div><b>分批付款 3 格独立。</b>12-09 定的规则：大合同可能写一期二期三期，没有则留空可手填。这里展示的是有 3 期的情形。</div>
+    </div>
+  </section>
+
+  <!-- ============ 界面 3 ============ -->
+  <section>
+    <div class="sec-head">
+      <span class="no">03</span>
+      <h2>财务工作台</h2>
+      <span class="who">财务专用 · 唯一录入入口</span>
+    </div>
+    <div class="sec-note">
+      <b>按笔录入，不是按月填表。</b>收款和成本分多次发生，财务每次发生时录一笔。录入表单常驻顶部，提交后不跳页、只清金额，接着录下一笔。下方是流水明细。
+    </div>
+
+    <div class="board">
+      <div class="topbar">
+        <span class="logo">项目看板</span>
+        <span class="nav">
+          <span>总览</span>
+          <span class="on">财务工作台</span>
+          <span>节点配置</span>
+        </span>
+        <span class="right">李梦雅 · 财务 <i class="avatar"></i></span>
+      </div>
+
+      <!-- 录入表单 -->
+      <div class="entry">
+        <div class="entry-head">
+          <span class="entry-title">录入一笔</span>
+          <span class="entry-hint">带 <b>*</b> 必填 · 提交后生成流水记录，不可修改</span>
+          <span class="sp" style="flex:1"></span>
+          <span class="btn ghost">批量导入</span>
+        </div>
+
+        <div class="entry-row">
+          <div class="field grow">
+            <label>项目 <b>*</b></label>
+            <div class="input search">
+              <span class="ph">搜索项目名称或编号</span>
+              <span class="caret">▾</span>
+            </div>
+            <div class="field-note">下拉带出：编号 / 名称 / 类别 / 部门。选中后锁定，选错点 × 重选。</div>
+          </div>
+
+          <div class="field">
+            <label>发生类型 <b>*</b></label>
+            <div class="seg">
+              <span>开票</span>
+              <span class="on">到账</span>
+              <span>成本</span>
+            </div>
+            <div class="field-note">决定下方可选的费用类别。</div>
+          </div>
+        </div>
+
+        <div class="entry-row">
+          <div class="field grow">
+            <label>费用类别 <b>*</b></label>
+            <div class="seg wrap">
+              <span>标书款</span>
+              <span class="on">代理费</span>
+              <span>保证金</span>
+              <span class="dis">专家费</span>
+              <span class="dis">差旅费</span>
+              <span>其他</span>
+            </div>
+            <div class="field-note">「到账 / 开票」可选标书款、代理费、保证金、其他；「成本」可选专家费、差旅费、其他。互斥项置灰。选保证金时提示「代收代付，不进收入」。</div>
+          </div>
+
+          <div class="field">
+            <label>金额（万）<b>*</b></label>
+            <div class="input num"><span class="val">38.40</span></div>
+            <div class="field-note">不填单位，只填数字。</div>
+          </div>
+
+          <div class="field">
+            <label>发生日期 <b>*</b></label>
+            <div class="input num"><span class="val">2026-11-28</span></div>
+            <div class="field-note">默认今天，可回填。</div>
+          </div>
+
+          <div class="field">
+            <label>备注</label>
+            <div class="input"><span class="ph">选填</span></div>
+            <div class="field-note">如「第 2 期款」「补 6 月差旅」。</div>
+          </div>
+        </div>
+
+        <div class="entry-foot">
+          <span class="entry-preview">
+            将生成流水：<b>ZB-2026-0342</b> · 到账 · 代理费 · <b>38.40 万</b> · 2026-11-28
+          </span>
+          <span class="sp" style="flex:1"></span>
+          <span class="btn">清空</span>
+          <span class="btn primary">提交并继续录入</span>
+        </div>
+      </div>
+
+      <!-- 流水工具条 -->
+      <div class="toolbar">
+        <span class="select">2026 年 11 月</span>
+        <span class="seg">
+          <span class="on">全部类型</span>
+          <span>开票</span>
+          <span>到账</span>
+          <span>成本</span>
+        </span>
+        <span class="select">全部费用类别</span>
+        <span class="select">全部项目</span>
+        <span class="btn ghost">+ 筛选条件</span>
+        <span class="sp"></span>
+        <span class="btn">导出流水明细</span>
+        <span class="btn primary">导出本月报表</span>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>发生日期</th>
+            <th>项目编号</th>
+            <th>项目名称</th>
+            <th>类别</th>
+            <th>类型</th>
+            <th>费用类别</th>
+            <th class="num">金额（万）</th>
+            <th>备注</th>
+            <th>录入人</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">2026-11-28</td>
+            <td class="mono">ZB-2026-0342</td>
+            <td>国道三阿公路 331 罗家界至嘉荫段</td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td><span class="tag solid">到账</span></td>
+            <td>代理费</td>
+            <td class="num">38.40</td>
+            <td>第 2 期款</td>
+            <td>李梦雅</td>
+            <td><span class="tag">已入账</span></td>
+          </tr>
+          <tr>
+            <td class="mono">2026-11-20</td>
+            <td class="mono">ZB-2026-0342</td>
+            <td>国道三阿公路 331 罗家界至嘉荫段</td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td><span class="tag">开票</span></td>
+            <td>代理费</td>
+            <td class="num">64.00</td>
+            <td>—</td>
+            <td>李梦雅</td>
+            <td><span class="tag">已入账</span></td>
+          </tr>
+          <tr>
+            <td class="mono">2026-11-15</td>
+            <td class="mono">ZJ-2026-0093</td>
+            <td>青海省道 S201 工程量清单编制</td>
+            <td><span class="tag cat">造价</span></td>
+            <td><span class="tag">成本</span></td>
+            <td>专家费</td>
+            <td class="num">4.80</td>
+            <td>评审专家 4 人</td>
+            <td>李梦雅</td>
+            <td><span class="tag">已入账</span></td>
+          </tr>
+          <tr>
+            <td class="mono">2026-11-12</td>
+            <td class="mono">ZB-2026-0377</td>
+            <td>青海省道 S201 改扩建工程勘察设计</td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td><span class="tag">成本</span></td>
+            <td>差旅费</td>
+            <td class="num">1.26</td>
+            <td>西宁出差 3 天</td>
+            <td>李梦雅</td>
+            <td><span class="tag">已入账</span></td>
+          </tr>
+          <tr>
+            <td class="mono">2026-11-08</td>
+            <td class="mono">ZB-2026-0342</td>
+            <td>国道三阿公路 331 罗家界至嘉荫段</td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td><span class="tag solid">到账</span></td>
+            <td>保证金</td>
+            <td class="num">5.00</td>
+            <td>投标保证金代收</td>
+            <td>李梦雅</td>
+            <td><span class="tag">已入账</span></td>
+          </tr>
+          <tr class="focus">
+            <td class="mono">2026-11-05</td>
+            <td class="mono">ZB-2026-0361</td>
+            <td>鼓楼方电力拆改项目</td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td><span class="tag">成本</span></td>
+            <td>其他</td>
+            <td class="num">0.35</td>
+            <td>录入时金额填错</td>
+            <td>李梦雅</td>
+            <td><span class="tag dash">已冲正</span></td>
+          </tr>
+          <tr>
+            <td class="mono">2026-11-05</td>
+            <td class="mono">ZB-2026-0361</td>
+            <td>鼓楼方电力拆改项目</td>
+            <td><span class="tag cat">招标代理</span></td>
+            <td><span class="tag">成本</span></td>
+            <td>其他</td>
+            <td class="num">-0.35</td>
+            <td>冲正 11-05 那笔</td>
+            <td>李梦雅</td>
+            <td><span class="tag dash">冲正条目</span></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style="padding:10px 14px;border-top:1px solid var(--g3);font-size:11px;color:var(--g5);display:flex;gap:18px">
+        <span>本月 <b style="color:var(--g7)">7</b> 笔</span>
+        <span>到账 <b style="color:var(--g7)">38.40</b> 万</span>
+        <span>开票 <b style="color:var(--g7)">64.00</b> 万</span>
+        <span>成本 <b style="color:var(--g7)">6.06</b> 万</span>
+        <span>保证金 <b style="color:var(--g7)">5.00</b> 万<span style="color:var(--g4)">（单列，不进收入）</span></span>
+        <span style="margin-left:auto">流水只追加，录错走冲正，不删除。</span>
+      </div>
+    </div>
+
+    <div class="anno">
+      <span class="n">13</span>
+      <div><b>按笔录入，不是按月填表。</b>收款和成本分多次发生，财务自己也说「系统支持的话可以每次发生时录」。表单常驻页面顶部，提交后<b>不跳页、只清金额和费用类别</b>，项目保持选中——同一个项目连录三笔不用搜三次。</div>
+    </div>
+    <div class="anno">
+      <span class="n">14</span>
+      <div><b>「发生类型」决定可选的费用类别。</b>开票 / 到账对应标书款、代理费、保证金、其他；成本对应专家费、差旅费、其他。互斥项置灰而不是隐藏——隐藏会让财务以为漏了选项。</div>
+    </div>
+    <div class="anno">
+      <span class="n">15</span>
+      <div><b>保证金单列，不进收入也不进成本。</b>代收代付性质，收进来还要退。它在流水里单独成类，汇总时既不进「已到账」也不进「已发生成本」，在详情页单独一块显示。收入合计、成本合计都不含保证金，避免虚增。</div>
+    </div>
+    <div class="anno">
+      <span class="n">16</span>
+      <div><b>录错走冲正，不删除。</b>冲正生成一条负数条目指向原流水，原流水标「已冲正」但保留。部门长说年底对不上账就是因为调账——冲正留痕，两边账才对得上。</div>
+    </div>
+    <div class="anno">
+      <span class="n">17</span>
+      <div><b>搜索项目必须支持编号和名称两路。</b>财务手上有编号时按编号搜最快，但业务口头说的都是名字。下拉里两者都显示，编号在前。</div>
+    </div>
+    <div class="anno">
+      <span class="n">18</span>
+      <div><b>批量导入保留为辅助。</b>逐笔录入是主路径，但年底补录、历史数据搬家仍然需要批量。导入走同一套校验，失败行单独列出。</div>
+    </div>
+    <div class="anno">
+      <span class="n">19</span>
+      <div><b>不传发票文件。</b>财务已否决：黑龙江业主的发票备注是业主要求写的、不是项目名称，无法自动归类。只传数字。</div>
+    </div>
+  </section>
+
+  <!-- ============ 界面 4 ============ -->
+  <section>
+    <div class="sec-head">
+      <span class="no">04</span>
+      <h2>节点配置</h2>
+      <span class="who">管理员（平台部 / 总办）</span>
+    </div>
+    <div class="sec-note">
+      节点模板按项目类别分别配置。招标代理 7 节点已定；造价、咨询的节点模板待业务确认，先占位。
+    </div>
+
+    <div class="board">
+      <div class="topbar">
+        <span class="logo">项目看板</span>
+        <span class="nav">
+          <span>总览</span>
+          <span>财务工作台</span>
+          <span class="on">节点配置</span>
+        </span>
+        <span class="right">平台部 · 管理员 <i class="avatar"></i></span>
+      </div>
+
+      <div class="toolbar">
+        <span style="font-size:12px;color:var(--g6)">节点模板</span>
+        <span class="seg">
+          <span class="on">招标代理</span>
+          <span>造价</span>
+          <span>咨询</span>
+        </span>
+        <span class="sp"></span>
+        <span class="btn">复制为其他类别模板</span>
+        <span class="btn ghost">+ 添加节点</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr">
+        <div class="block" style="border-right:1px solid var(--g3)">
+          <h3>节点序列 · 招标代理 <span class="w">可编辑</span></h3>
+          <table>
+            <thead><tr><th style="width:28px">序</th><th>节点</th><th>责任角色</th><th>来源材料</th></tr></thead>
+            <tbody>
+              <tr><td class="mono">1</td><td>申请项目编号</td><td>王青平</td><td>招标编号申请单</td></tr>
+              <tr><td class="mono">2</td><td>前期工作</td><td>小林</td><td>预算审批单等</td></tr>
+              <tr><td class="mono">3</td><td>发公告</td><td>贾坤</td><td>招标公告</td></tr>
+              <tr><td class="mono">4</td><td>开标 / 评标</td><td>贾坤</td><td>开标记录 / 评标报告</td></tr>
+              <tr><td class="mono">5</td><td>中标候选人公示</td><td>贾坤</td><td>中标候选人公示</td></tr>
+              <tr><td class="mono">6</td><td>中标通知书</td><td>边边</td><td>中标通知书</td></tr>
+              <tr><td class="mono">7</td><td>回款</td><td>财务</td><td>财务流水（到账记录）</td></tr>
+            </tbody>
+          </table>
+          <div style="margin-top:10px;font-size:11px;color:var(--g5)">
+            7 节点线性串行。「前期工作」把原先的「预算单」扩成了泛指——预算单只是其中一种材料。
+          </div>
+        </div>
+
+        <div class="block">
+          <h3>时间推断规则 · 招标代理 <span class="w">可编辑</span></h3>
+          <table>
+            <thead><tr><th>触发节点</th><th>推断</th><th class="num">间隔</th><th>预期节点</th></tr></thead>
+            <tbody>
+              <tr><td>发公告</td><td>→</td><td class="num">+ 20 天</td><td>中标通知书</td></tr>
+              <tr><td>开标 / 评标</td><td>→</td><td class="num">+ 3 天</td><td>中标候选人公示</td></tr>
+              <tr><td>中标通知书</td><td>→</td><td class="num">+ 5 天</td><td>回款</td></tr>
+            </tbody>
+          </table>
+          <div style="margin-top:10px;display:flex;gap:6px">
+            <span class="btn ghost">+ 添加规则</span>
+            <span class="btn">预览影响</span>
+          </div>
+          <div style="margin-top:10px;font-size:11px;color:var(--g5)">
+            规则来源：王总讲课提到的收款节点规律。做成可配置，因为部门划分和节奏都可能变。
+          </div>
+
+          <div class="tbd" style="margin-top:14px">
+            <b>造价 / 咨询模板待定。</b><br>
+            财务答应向业务部门调研：招标 / 三批造价合同的流程节点与各节点上传物。拿到之前，这两类项目在总览里显示「节点待定」，不做进度计算。
+          </div>
+        </div>
+      </div>
+
+      <div class="block" style="border-top:1px solid var(--g3)">
+        <h3>费用类别字典 <span class="w">可编辑</span></h3>
+        <table>
+          <thead><tr><th>费用类别</th><th>适用发生类型</th><th>汇总口径</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>标书款</td><td>开票 / 到账</td><td>收入</td><td>—</td></tr>
+            <tr><td>代理费</td><td>开票 / 到账</td><td>收入</td><td>造价、咨询类对应咨询费</td></tr>
+            <tr><td>保证金</td><td>开票 / 到账</td><td><b>单列，不进收入也不进成本</b></td><td>代收代付，收了要退</td></tr>
+            <tr><td>专家费</td><td>成本</td><td>成本</td><td>评审专家等</td></tr>
+            <tr><td>差旅费</td><td>成本</td><td>成本</td><td>—</td></tr>
+            <tr><td>其他</td><td>全部</td><td>按发生类型</td><td>兜底项，备注必填</td></tr>
+          </tbody>
+        </table>
+        <div style="margin-top:10px;display:flex;gap:6px;align-items:center">
+          <span class="btn ghost">+ 添加费用类别</span>
+          <span style="font-size:11px;color:var(--g5)">现有 6 类已定（2026-12-16）。新增类别需指定适用类型和汇总口径，否则财务会录错位置。</span>
+        </div>
+      </div>
+
+      <div class="block" style="border-top:1px solid var(--g3)">
+        <h3>地域 → 部门规则表 <span class="w">可编辑</span></h3>
+        <table>
+          <thead><tr><th>地域</th><th>归属部门</th><th>生效日期</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>山西</td><td>三部</td><td class="mono">2026-01-01</td><td>—</td></tr>
+            <tr><td>黑龙江</td><td>一部</td><td class="mono">2026-01-01</td><td>—</td></tr>
+            <tr><td>湖南</td><td>四部</td><td class="mono">2026-01-01</td><td>—</td></tr>
+            <tr><td>青海</td><td>二部</td><td class="mono">2026-01-01</td><td>—</td></tr>
+          </tbody>
+        </table>
+        <div style="margin-top:10px;font-size:11px;color:var(--g5)">
+          部门一年一变（山西第一年三部、第二年五部、第三年又回三部）。改这张表即可，历史项目自动跟随，无需逐条调整。
+        </div>
+      </div>
+    </div>
+
+    <div class="anno">
+      <span class="n">20</span>
+      <div><b>节点模板按类别独立，不共用一份。</b>三类的流程本来就不一样，共用会导致造价项目被迫走「发公告」节点。模板独立后，新增类别只是加一份模板，不动已有数据。</div>
+    </div>
+    <div class="anno">
+      <span class="n">21</span>
+      <div><b>造价、咨询的模板别自己编。</b>节点和上传物必须来自业务实际流程，编出来的节点业务不认，等于白做。等财务的调研结果回来再定。</div>
+    </div>
+    <div class="anno">
+      <span class="n">22</span>
+      <div><b>费用类别做成字典，不写死在代码里。</b>现有 6 类已定，但做成字典后要加随时能加——每加一个类别都要明确「适用哪些发生类型」和「进哪个汇总口径」，这两项不明确，财务就会把保证金录进收入、把专家费录成开票。</div>
+    </div>
+    <div class="anno">
+      <span class="n">23</span>
+      <div><b>人名都是录音音译，需核对。</b>小林、贾坤、边边、小黎、小徐（徐正康）——上线前必须跟姐确认。</div>
+    </div>
+    <div class="anno">
+      <span class="n">24</span>
+      <div><b>节点线性串行，不要做分支流程图。</b>飞书项目那种分支汇合对你们是过度设计。</div>
+    </div>
+  </section>
+
+  <!-- ============ 设计说明 ============ -->
+  <section>
+    <div class="sec-head">
+      <span class="no">05</span>
+      <h2>设计说明</h2>
+    </div>
+
+    <div class="spec">
+      <h4>架构：一句话</h4>
+      <ul>
+        <li><b>归档是唯一数据源</b> → 提取生成看板 → <b>看板全部只读</b>。</li>
+        <li>归档提取的字段在看板<b>全部只读</b>，改数据只能回归档改。守住这条，看板和归档永远不会打架。</li>
+        <li><b>财务数据只有一个写入入口：财务工作台，按笔录入流水。</b>详情页、总览页都只展示流水汇总值。</li>
+        <li>项目编号 = 招标编号，<b>唯一键</b>。财务导出必带编号 → 不用再判断"这两个名字是不是同一个项目"。</li>
+      </ul>
+    </div>
+
+    <div class="spec">
+      <h4>财务流水的字段结构</h4>
+      <div class="two">
+        <div>
+          <ul>
+            <li><b>发生类型（3 选 1）</b>：开票 / 到账 / 成本</li>
+            <li><b>费用类别（6 选 1，已定）</b>：标书款 / 代理费 / 保证金 / 专家费 / 差旅费 / 其他</li>
+            <li><b>金额</b>（万）+ <b>发生日期</b> + <b>备注</b>（选填）</li>
+            <li><b>项目</b>：搜索名称或编号后下拉选择，不手填</li>
+          </ul>
+        </div>
+        <div>
+          <ul>
+            <li><b>类型与类别互斥</b>：开票 / 到账 → 标书款、代理费、保证金、其他；成本 → 专家费、差旅费、其他</li>
+            <li><b>保证金单列</b>：代收代付，汇总时不进「已到账」也不进「已发生成本」，单独一块显示（已定）</li>
+            <li><b>只追加不覆盖</b>：录错生成一条负数冲正条目，原流水标「已冲正」但保留</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <h4>三类项目的节点模板</h4>
+      <div class="three">
+        <div>
+          <b>招标代理（7 节点，已定）</b>
+          <ol>
+            <li>申请项目编号</li>
+            <li>前期工作</li>
+            <li>发公告</li>
+            <li>开标 / 评标</li>
+            <li>中标候选人公示</li>
+            <li>中标通知书</li>
+            <li>回款</li>
+          </ol>
+        </div>
+        <div>
+          <b>造价（待定）</b>
+          <div class="tbd" style="margin-top:6px">
+            节点序列与各节点上传物待业务确认。<br><br>
+            来源：财务答应向业务部门调研三批造价合同的流程节点与上传物。<br><br>
+            定之前总览显示「节点待定」，不算进度。
+          </div>
+        </div>
+        <div>
+          <b>咨询（待定）</b>
+          <div class="tbd" style="margin-top:6px">
+            同上。咨询类项目很多是框架协议下多次委托，节点是否按次拆分需业务确认。<br><br>
+            定之前总览显示「节点待定」，不算进度。
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <h4>从访谈里提炼的原则</h4>
+      <div class="two">
+        <div>
+          <ol>
+            <li><b>节点条常驻顶部</b> — 任何人任何页面都能看到「现在走到哪、下一步找谁」。卡点机制能不能落地全看这个。</li>
+            <li><b>不写「逾期」，写「建议关注」</b> — 判定依据是推断时间不是承诺时间，写逾期会逼业务填假计划时间。</li>
+            <li><b>不做单一完成率</b> — 两个都是 60% 的项目，一个积压一个没有，处理方式完全相反。</li>
+          </ol>
+        </div>
+        <div>
+          <ol start="4">
+            <li><b>财务流水只追加不覆盖</b> — 部门长年底对不上账就是因为财务调账。系统按发生日期如实记录，录错走冲正条目。</li>
+            <li><b>金额允许估算 + 标记</b> — 框架协议无金额时不能阻塞流程（湖南铁道那个要估 10 万报印花税）。</li>
+            <li><b>项目跟部门走不跟人走</b> — 小徐上半年黑龙江下半年山西，绑人就死局。改规则表即可。</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <h4>明确不做</h4>
+      <div class="two">
+        <div>
+          <ul>
+            <li><b>顶层大项目名称</b> — 以项目为最小单元，不加层级（部门长提议，未采纳）</li>
+            <li><b>报销强制选项目才能报销</b> — 借款必须一个月内报销，硬卡会逼业务走线下（财务提议，未采纳）</li>
+            <li><b>「前期费用」虚拟项目</b> — 归不到项目就不进看板，财务按部门+月份自行处理</li>
+            <li><b>详情页财务编辑区</b> — 录入集中在工作台，多入口会导致历史值互相覆盖</li>
+            <li><b>删除流水</b> — 只能冲正。删除会让「当初记的是 10 万」这件事无从追溯</li>
+          </ul>
+        </div>
+        <div>
+          <ul>
+            <li><b>发票文件上传</b> — 财务自己否决（业主备注不受控），只传数字</li>
+            <li><b>成本控制值前置卡点</b> — 财务自己否决（做预算时收入不确定），降级为后置指标</li>
+            <li><b>按月批量填表作为主路径</b> — 收款和成本分多次发生，按月填表会丢掉发生日期和笔次。批量导入保留为辅助（补录、历史数据搬家）</li>
+            <li><b>分支并行流程图 / 工时管理 / 拖拽改排期 / 贡献者排行榜</b> — 过度设计或有害</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="spec">
+      <h4>待决策</h4>
+      <ol>
+        <li><b>造价 / 咨询的节点模板</b> — 等财务的调研结果。拿到前不要自己编。</li>
+        <li><b>项目编号前缀是否按类别区分</b>（ZB / ZJ / ZX）→ 建议区分，编号一眼看出类别，也避免三类混编。</li>
+        <li><b>时间推断规则</b>：写死 / 可配置 / 不做？→ 建议可配置给总办，部门节奏会变。</li>
+        <li><b>建议关注的判定基准</b>：按节点计划时间 / 按推断时间？→ 建议按推断时间，业务未必填计划时间。</li>
+        <li><b>冲正是否需要审批</b> — 我倾向不需要（财务自己就能冲，留痕足够）。若金额大要卡，需加流程。</li>
+        <li><b>部门长视图范围</b>：仅本部门 / 本部门 + 历史经手？→ 建议仅本部门。</li>
+      </ol>
+    </div>
+
+    <div class="spec">
+      <h4>已定（2026-12-16 Charlie 确认）</h4>
+      <ul>
+        <li><b>保证金单列，不进收入也不进成本</b> — 收入合计、成本合计都不含保证金；详情页单独一块显示。流水里仍可录开票 / 到账。</li>
+        <li><b>费用类别先定 6 类</b> — 标书款 / 代理费 / 保证金 / 专家费 / 差旅费 / 其他。做成字典，<b>后续要加随时加</b>，加的时候要指定适用发生类型和汇总口径，不阻塞当前开发。</li>
+      </ul>
+    </div>
+
+    <div class="spec">
+      <h4>实施顺序</h4>
+      <ul>
+        <li>前 4 步（主数据 → 节点提取 → 回款条款读取 → 只读看板）<b>就能让财务和领导看到东西</b>，风险最低、价值最快。</li>
+        <li>第 5 步起才是财务写入（流水表 → 单笔录入 → 冲正 → 汇总）。</li>
+        <li>造价、咨询模板可后置——不影响招标代理那条链路先跑通。</li>
+        <li><b>建议先做只读看板，再做录入。</b>2027-01-01 时间紧，如果做不完，先上人工卡点，看板延后。</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="foot">
+    <span>项目看板 · 低保真灰阶线框图</span>
+    <span>数据为示意，非真实业务数据</span>
+  </div>
+
+</div>
+</body>
+</html>

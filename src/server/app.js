@@ -21,6 +21,9 @@ const fileRoutes = require('./routes/files');
 const extractRoutes = require('./routes/extract');
 const submitRoutes = require('./routes/submit');
 const contractRoutes = require('./routes/contracts');
+const departmentRulesRoutes = require('./routes/departmentRules');
+const boardRoutes = require('./routes/board');
+const financeRoutes = require('./routes/finance');
 const { deptRouter, roleRouter, userRouter } = require('./routes/userMgmt');
 
 // 创建 Express 实例
@@ -52,6 +55,9 @@ app.use('/api/files', fileRoutes);
 app.use('/api/extract', extractRoutes);
 app.use('/api/submit', submitRoutes);
 app.use('/api/contracts', contractRoutes);
+app.use('/api/department-rules', departmentRulesRoutes);
+app.use('/api/board', boardRoutes);
+app.use('/api/finance', financeRoutes);
 app.use('/api/departments', deptRouter);
 app.use('/api/roles', roleRouter);
 app.use('/api/users', userRouter);

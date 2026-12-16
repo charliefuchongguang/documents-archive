@@ -335,12 +335,20 @@ function createProject(req, res) {
 
     const user = userMgmtDao.getUserWithRelations(userId);
     const id = crypto.randomUUID();
+    // 归属部门按「分类/省份 → 部门」规则推导（不再取创建人部门快照）
+    let derivedDepartmentId = null;
+    try {
+      derivedDepartmentId = require('../utils/departmentRules').resolveDepartmentId({
+        categoryCode: resolved.category.code,
+        region
+      });
+    } catch (e) { derivedDepartmentId = null; }
     const project = dao.createProject({
       id,
       name,
       createdBy: userId,
       createdByName: req.user?.name || user?.name || '未知用户',
-      departmentId: user?.departmentId || null,
+      departmentId: derivedDepartmentId || user?.departmentId || null,
       categoryId: resolved.category.id,
       procurementType,
       region,
@@ -492,10 +500,7 @@ function updateProjectNo(req, res) {
     const project = requireAccessibleProject(req, res, req.params.id);
     if (!project) return;
 
-    const isAdmin = userMgmtDao.isUserAdmin(userId);
-    if (!isAdmin && project.created_by !== userId) {
-      return res.status(403).json({ error: '仅创建人或管理员可修改项目编号' });
-    }
+    // 同部门成员（可访问者）均可修改，不再限制创建人
     if (project.status === STATUS.ARCHIVED) {
       return res.status(409).json({ error: '已归档项目编号不可修改' });
     }
@@ -726,11 +731,7 @@ function updateRegion(req, res) {
     if (!existing) return;
     if (respondIfProjectLocked(res, existing)) return;
 
-    // 创建后仅管理员可改所属地域
-    if (!userMgmtDao.isUserAdmin(req.user?.userid)) {
-      return res.status(403).json({ error: '创建后仅管理员可修改所属地域' });
-    }
-
+    // 可访问者（同部门成员）在归档前均可修改所属地域，不再限管理员
     const { region } = req.body;
     if (region === undefined || region === null) {
       return res.status(400).json({ error: '缺少 region 参数' });
@@ -768,29 +769,18 @@ function reassignOwnership(req, res) {
       return res.status(409).json({ error: '当前项目状态不可调整归属' });
     }
 
-    const { departmentId, ownerUserId } = req.body || {};
-    if (!departmentId) {
-      return res.status(400).json({ error: '请选择新部门' });
-    }
+    const { ownerUserId } = req.body || {};
     if (!ownerUserId) {
       return res.status(400).json({ error: '请选择归属人' });
-    }
-
-    const dept = userMgmtDao.getDepartmentById(departmentId);
-    if (!dept) {
-      return res.status(400).json({ error: '所选部门不存在' });
     }
 
     const owner = userMgmtDao.getUserWithRelations(ownerUserId);
     if (!owner || owner.status !== 'active') {
       return res.status(400).json({ error: '所选归属人无效或已停用' });
     }
-    if (owner.departmentId !== departmentId) {
-      return res.status(400).json({ error: '归属人必须属于所选部门' });
-    }
 
+    // 部门归属由规则表实时推导，不再手工调整
     const updated = dao.reassignProjectOwnership(project.id, {
-      departmentId,
       ownerUserId: owner.id,
       ownerUserName: owner.name || '',
       updatedBy: userId,

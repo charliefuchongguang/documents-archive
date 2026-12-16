@@ -55,6 +55,22 @@ function parseRoute() {
     return { path, name: 'admin-users', params: {} };
   }
 
+  // 匹配 /admin-departments（地域/分类→部门规则配置）
+  if (path === '/admin-departments') {
+    return { path, name: 'admin-departments', params: {} };
+  }
+
+  // 项目看板 / 财务工作台
+  if (path === '/board') {
+    return { path, name: 'board', params: {} };
+  }
+  if (path === '/finance') {
+    return { path, name: 'finance', params: {} };
+  }
+  if (path === '/board-settings') {
+    return { path, name: 'board-settings', params: {} };
+  }
+
   // 工作台（显式入口）
   if (path === '/workbench') {
     return { path, name: 'workbench', params: {} };
@@ -263,6 +279,26 @@ const app = Vue.createApp({
           :current-user="currentUser"
           @open-settings="openSettings"
         />
+        <department-rules-page
+          v-else-if="currentPage === 'admin-departments'"
+          :current-user="currentUser"
+          @open-settings="openSettings"
+        />
+        <project-board-page
+          v-else-if="currentPage === 'board'"
+          :current-user="currentUser"
+          @open-settings="openSettings"
+        />
+        <finance-workbench-page
+          v-else-if="currentPage === 'finance'"
+          :current-user="currentUser"
+          @open-settings="openSettings"
+        />
+        <board-settings-page
+          v-else-if="currentPage === 'board-settings'"
+          :current-user="currentUser"
+          @open-settings="openSettings"
+        />
       </app-shell>
 
       <settings-dialog v-if="!showLogin" v-model:visible="showSettings" :user="currentUser" @logout="logout" />
@@ -345,6 +381,10 @@ app.component('app-shell', {
       const u = this.user;
       return !!(u && (u.role === 'admin' || u.roleCode === 'admin'));
     },
+    canUseFinanceWorkbench() {
+      const u = this.user;
+      return !!(u && ['admin', 'finance'].includes(u.roleCode || u.role));
+    },
     pageTitle() {
       const name = this.route.name;
       if (name === 'home') return '归档项目';
@@ -354,7 +394,11 @@ app.component('app-shell', {
         review: '复核并确认信息',
         'admin-archives': '归档记录',
         'admin-contracts': '合同',
-        'admin-users': '用户管理'
+        'admin-users': '用户管理',
+        'admin-departments': '地域部门配置',
+        'board': '项目看板',
+        'finance': '财务工作台',
+        'board-settings': '看板配置'
       };
       return map[name] || '档案归档助手';
     },
@@ -412,6 +456,10 @@ app.component('app-shell', {
                @click="go('#/workbench')" @keydown.enter="go('#/workbench')">工作台</div>
 
           <div class="shell-nav-group">业务</div>
+          <div class="shell-nav-item" :class="{ 'is-active': navActive('board') }" role="button" tabindex="0"
+               @click="go('#/board')" @keydown.enter="go('#/board')">项目看板</div>
+          <div v-if="canUseFinanceWorkbench" class="shell-nav-item" :class="{ 'is-active': navActive('finance') }" role="button" tabindex="0"
+               @click="go('#/finance')" @keydown.enter="go('#/finance')">财务工作台</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('home') }" role="button" tabindex="0"
                @click="go('#/projects')" @keydown.enter="go('#/projects')">归档项目</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-contracts') }" role="button" tabindex="0"
@@ -423,6 +471,10 @@ app.component('app-shell', {
           <template v-if="isAdmin">
             <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-users') }" role="button" tabindex="0"
                  @click="go('#/admin-users')" @keydown.enter="go('#/admin-users')">用户管理</div>
+            <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-departments') }" role="button" tabindex="0"
+                 @click="go('#/admin-departments')" @keydown.enter="go('#/admin-departments')">地域部门配置</div>
+            <div class="shell-nav-item" :class="{ 'is-active': navActive('board-settings') }" role="button" tabindex="0"
+                 @click="go('#/board-settings')" @keydown.enter="go('#/board-settings')">看板配置</div>
           </template>
         </nav>
         <div class="shell-side-foot">
@@ -1795,7 +1847,8 @@ app.component('project-page', {
      */
     canEditProjectNo() {
       if (!this.project || this.project.status === 'archived') return false;
-      return this.isAdmin || !!(this.currentUser && this.project.createdBy === this.currentUser.id);
+      // 同部门成员（可访问者）均可修改，不再限制创建人
+      return true;
     },
     /**
      * 项目编号展示：造价项目未填写时提示待填写
@@ -4343,8 +4396,8 @@ app.component('review-page', {
      */
     canEditProjectNo() {
       if (!this.project || this.project.status === 'archived') return false;
-      const u = this.currentUser;
-      return this.isAdmin || !!(u && this.project.createdBy === u.id);
+      // 同部门成员（可访问者）均可修改，不再限制创建人
+      return true;
     },
     showAdminReviewPanel() {
       return this.isAdmin && this.project && this.project.status === 'pending_review';
@@ -5682,7 +5735,25 @@ function emptyContractForm() {
     parentContractId: '',
     isPayment: false,
     isFramework: false,
-    isProcedural: false
+    isProcedural: false,
+    company: 'zjjs',
+    province: '',
+    partyA: '',
+    partyB: '',
+    partyC: '',
+    archiveBy: '',
+    feePayer: '',
+    feeRate: '',
+    isEstimated: false,
+    paymentRatio1: '',
+    paymentAmount1: '',
+    paymentNote1: '',
+    paymentRatio2: '',
+    paymentAmount2: '',
+    paymentNote2: '',
+    paymentRatio3: '',
+    paymentAmount3: '',
+    paymentNote3: ''
   };
 }
 
@@ -5707,7 +5778,26 @@ function contractFormFromDetail(detail) {
     parentContractId: detail.parentContractId || '',
     isPayment: !!detail.isPayment,
     isFramework: !!detail.isFramework,
-    isProcedural: !!detail.isProcedural
+    isProcedural: !!detail.isProcedural,
+    company: detail.company || '',
+    province: detail.province || '',
+    partyA: detail.partyA || '',
+    partyB: detail.partyB || '',
+    partyC: detail.partyC || '',
+    archiveBy: detail.archiveBy || '',
+    feePayer: detail.feePayer || '',
+    feeRate: detail.feeRate || '',
+    isEstimated: !!detail.isEstimated,
+    paymentRatio1: detail.paymentRatio1 == null ? '' : detail.paymentRatio1,
+    paymentAmount1: detail.paymentAmount1 == null ? '' : detail.paymentAmount1,
+    paymentNote1: detail.paymentNote1 || '',
+    paymentRatio2: detail.paymentRatio2 == null ? '' : detail.paymentRatio2,
+    paymentAmount2: detail.paymentAmount2 == null ? '' : detail.paymentAmount2,
+    paymentNote2: detail.paymentNote2 || '',
+    paymentRatio3: detail.paymentRatio3 == null ? '' : detail.paymentRatio3,
+    paymentAmount3: detail.paymentAmount3 == null ? '' : detail.paymentAmount3,
+    paymentNote3: detail.paymentNote3 || '',
+    contractFileId: ''
   };
 }
 
@@ -5728,10 +5818,12 @@ app.component('admin-contract-ledger-page', {
       filterPaymentOnly: false,
       filterChildOnly: false,
       filterMissingCredit: false,
+      filterCompany: '',
       searchDebounceTimer: null,
       formDialogVisible: false,
       formMode: 'create',
       formSaving: false,
+      extractingClauses: false,
       form: emptyContractForm(),
       editingContract: null,
       parentOptions: [],
@@ -5746,6 +5838,15 @@ app.component('admin-contract-ledger-page', {
     parentSelectOptions() {
       const selfId = this.editingContract && this.editingContract.id;
       return (this.parentOptions || []).filter((c) => c.id !== selfId);
+    },
+    provinceOptions() {
+      return Utils.PROVINCES || [];
+    },
+    companyOptions() {
+      return [
+        { code: 'zjjs', label: '中交建设' },
+        { code: 'zjgc', label: '中交咨询' }
+      ];
     }
   },
   watch: {
@@ -5758,7 +5859,8 @@ app.component('admin-contract-ledger-page', {
     },
     filterPaymentOnly() { this._reloadFirstPage(); },
     filterChildOnly() { this._reloadFirstPage(); },
-    filterMissingCredit() { this._reloadFirstPage(); }
+    filterMissingCredit() { this._reloadFirstPage(); },
+    filterCompany() { this._reloadFirstPage(); }
   },
   async mounted() {
     await this.loadContracts();
@@ -5777,7 +5879,8 @@ app.component('admin-contract-ledger-page', {
           search: this.searchText,
           paymentOnly: this.filterPaymentOnly,
           childOnly: this.filterChildOnly,
-          missingCredit: this.filterMissingCredit
+          missingCredit: this.filterMissingCredit,
+          company: this.filterCompany
         });
         this.contracts = res.items || [];
         this.total = res.total || 0;
@@ -5801,6 +5904,27 @@ app.component('admin-contract-ledger-page', {
       if (!extra) return '';
       const issues = Array.isArray(extra.issues) ? extra.issues : [];
       return issues.map((it) => (typeof it === 'string' ? it : it.message || '')).filter(Boolean).join('；');
+    },
+    getCompanyLabel(code) {
+      if (code === 'zjjs') return '中交建设';
+      if (code === 'zjgc') return '中交咨询';
+      return '—';
+    },
+    paymentSummary(row) {
+      if (!row) return '—';
+      const parts = [];
+      [1, 2, 3].forEach((i) => {
+        const amt = row['paymentAmount' + i];
+        const ratio = row['paymentRatio' + i];
+        if (amt != null || ratio != null) {
+          const seg = [];
+          if (ratio != null && ratio !== '') seg.push(`${ratio}%`);
+          if (amt != null && amt !== '') seg.push(`${amt}万`);
+          if (seg.length) parts.push(seg.join('·'));
+        }
+      });
+      if (parts.length === 0) return '—';
+      return parts.join(' / ');
     },
     async loadParentOptions() {
       this.parentLoading = true;
@@ -5831,10 +5955,57 @@ app.component('admin-contract-ledger-page', {
         ElMessage.error('加载合同详情失败: ' + error.message);
       }
     },
+    async handleContractFileExtract(uploadFile) {
+      const file = uploadFile && uploadFile.file;
+      if (!file) return;
+      this.extractingClauses = true;
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        if (this.formMode === 'edit' && this.editingContract && this.editingContract.id) {
+          fd.append('contractId', this.editingContract.id);
+        }
+        const res = await Http.upload('/contracts/extract-clauses', fd);
+        const ex = (res && res.extracted) || {};
+        this.form.contractFileId = res && res.fileId ? res.fileId : '';
+        if (ex.contractName) this.form.name = ex.contractName;
+        if (ex.contractAmount != null) this.form.contractAmount = ex.contractAmount;
+        if (ex.entrustDate) this.form.contractDateRaw = ex.entrustDate;
+        if (ex.partyA) this.form.partyA = ex.partyA;
+        if (ex.partyB) this.form.partyB = ex.partyB;
+        if (ex.partyC) this.form.partyC = ex.partyC;
+        if (ex.projectManager) this.form.projectManager = ex.projectManager;
+        if (ex.techManager) this.form.techManager = ex.techManager;
+        if (ex.feePayer) this.form.feePayer = ex.feePayer;
+        if (ex.feeRate) this.form.feeRate = ex.feeRate;
+        if (ex.isEstimated) this.form.isEstimated = ex.isEstimated === '是';
+        for (let i = 1; i <= 3; i += 1) {
+          if (ex['paymentRatio' + i] != null) this.form['paymentRatio' + i] = ex['paymentRatio' + i];
+          if (ex['paymentAmount' + i] != null) this.form['paymentAmount' + i] = ex['paymentAmount' + i];
+          if (ex['paymentNote' + i] != null) this.form['paymentNote' + i] = ex['paymentNote' + i];
+        }
+        ElMessage.success('合同已解析并回填回款条款，请核对后保存');
+      } catch (error) {
+        ElMessage.error(error && error.message ? error.message : '合同提取失败');
+      }
+      this.extractingClauses = false;
+    },
     async saveForm() {
       const name = String(this.form.name || '').trim();
       if (!name) {
         ElMessage.warning('请输入合同名称');
+        return;
+      }
+      const company = String(this.form.company || '').trim();
+      const province = String(this.form.province || '').trim();
+      if (!company) {
+        if (this.formMode === 'create') {
+          ElMessage.warning('请选择所属公司（中交建设 / 中交咨询）');
+          return;
+        }
+        // 历史遗留合同可保持未归属公司
+      } else if (company === 'zjjs' && !province) {
+        ElMessage.warning('中交建设合同请选择所属省份');
         return;
       }
       this.formSaving = true;
@@ -5880,7 +6051,8 @@ app.component('admin-contract-ledger-page', {
           search: this.searchText,
           paymentOnly: this.filterPaymentOnly,
           childOnly: this.filterChildOnly,
-          missingCredit: this.filterMissingCredit
+          missingCredit: this.filterMissingCredit,
+          company: this.filterCompany
         });
         Export.exportContractsToExcel(res.items || []);
         ElMessage.success('合同台账已导出');
@@ -5908,10 +6080,13 @@ app.component('admin-contract-ledger-page', {
           <div class="search-bar-filters contract-search-bar">
             <el-input
               v-model="searchText"
-              placeholder="合同名称 / 对方企业 / 合同性质"
+              placeholder="合同名称 / 对方企业 / 合同性质 / 甲方 / 乙方"
               clearable
               style="max-width: 380px;"
             />
+            <el-select v-model="filterCompany" placeholder="全部公司" clearable style="width: 130px;">
+              <el-option v-for="c in companyOptions" :key="c.code" :label="c.label" :value="c.code" />
+            </el-select>
             <el-checkbox v-model="filterPaymentOnly">仅付款类</el-checkbox>
             <el-checkbox v-model="filterChildOnly">仅子合同</el-checkbox>
             <el-checkbox v-model="filterMissingCredit">缺信用代码</el-checkbox>
@@ -5922,7 +6097,13 @@ app.component('admin-contract-ledger-page', {
           <el-table-column label="序号" width="76">
             <template #default="{ row }">{{ row.seqNo || '—' }}</template>
           </el-table-column>
-          <el-table-column label="合同名称" min-width="280">
+          <el-table-column label="公司" width="96">
+            <template #default="{ row }">
+              <el-tag v-if="row.company" size="small" effect="plain">{{ getCompanyLabel(row.company) }}</el-tag>
+              <span v-else style="color:#c0c4cc;">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="合同名称" min-width="260">
             <template #default="{ row }">
               <div class="contract-name-cell" :title="row.name">
                 <span>{{ row.name }}</span>
@@ -5934,8 +6115,29 @@ app.component('admin-contract-ledger-page', {
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="counterparty" label="对方企业" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="natureRaw" label="合同性质" min-width="150" show-overflow-tooltip />
+          <el-table-column label="省份" width="110">
+            <template #default="{ row }">{{ row.province || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="甲方 / 乙方" min-width="210" show-overflow-tooltip>
+            <template #default="{ row }">
+              <template v-if="row.partyA || row.partyB">
+                {{ row.partyA || '—' }} / {{ row.partyB || '—' }}
+              </template>
+              <template v-else>{{ row.counterparty || '—' }}</template>
+            </template>
+          </el-table-column>
+          <el-table-column label="回款条款" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">
+              <template v-if="row.feePayer || row.feeRate || paymentSummary(row) !== '—'">
+                <span v-if="row.feePayer">向{{ row.feePayer }}收费</span>
+                <span v-if="row.feeRate"> · {{ row.feeRate }}</span>
+                <span v-if="paymentSummary(row) !== '—'"> · {{ paymentSummary(row) }}</span>
+                <el-tag v-if="row.isEstimated" size="small" type="warning" style="margin-left:4px;">估算</el-tag>
+              </template>
+              <span v-else style="color:#c0c4cc;">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="natureRaw" label="合同性质" min-width="130" show-overflow-tooltip />
           <el-table-column label="合同金额(万元)" width="130" align="right">
             <template #default="{ row }">{{ formatMoney(row.contractAmount) }}</template>
           </el-table-column>
@@ -5992,15 +6194,80 @@ app.component('admin-contract-ledger-page', {
           <span v-if="legacyIssueText(editingContract)">；异常：{{ legacyIssueText(editingContract) }}</span>
         </div>
 
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
+          <el-upload
+            :show-file-list="false"
+            :http-request="handleContractFileExtract"
+            :disabled="extractingClauses"
+            accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.pptx,.xlsx,.html,.htm"
+          >
+            <el-button size="small" :loading="extractingClauses">上传合同并提取回款条款</el-button>
+          </el-upload>
+          <span style="font-size:12px; color:#909399;">解析后自动回填合同信息与回款条款，核对后保存；与项目归档侧提取互相独立</span>
+        </div>
+
         <el-form label-width="118px" class="contract-form-grid">
           <el-form-item label="合同名称" required class="is-full">
             <el-input v-model="form.name" placeholder="合同名称/项目名称" maxlength="300" show-word-limit />
           </el-form-item>
+          <el-form-item label="所属公司" :required="formMode === 'create'">
+            <el-select v-model="form.company" clearable placeholder="中交建设 / 中交咨询" style="width: 100%;">
+              <el-option v-for="c in companyOptions" :key="c.code" :label="c.label" :value="c.code" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="所属省份" :required="form.company === 'zjjs'">
+            <el-select
+              v-model="form.province"
+              clearable
+              filterable
+              :disabled="form.company === 'zjgc'"
+              :placeholder="form.company === 'zjgc' ? '中交咨询不分省份' : '选择省份'"
+              style="width: 100%;"
+            >
+              <el-option v-for="p in provinceOptions" :key="p" :label="p" :value="p" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="甲方">
+            <el-input v-model="form.partyA" placeholder="甲方（委托单位）" />
+          </el-form-item>
+          <el-form-item label="乙方">
+            <el-input v-model="form.partyB" placeholder="乙方（受托单位）" />
+          </el-form-item>
+          <el-form-item label="丙方">
+            <el-input v-model="form.partyC" placeholder="丙方（如有）" />
+          </el-form-item>
           <el-form-item label="对方企业名称">
-            <el-input v-model="form.counterparty" placeholder="对方企业名称" />
+            <el-input v-model="form.counterparty" placeholder="历史字段（兼容）" />
           </el-form-item>
           <el-form-item label="合同性质原文">
             <el-input v-model="form.natureRaw" placeholder="保留历史原文，新合同可手工填写" />
+          </el-form-item>
+          <el-form-item label="存档人">
+            <el-input v-model="form.archiveBy" placeholder="合同存档经办人" />
+          </el-form-item>
+          <el-form-item label="向谁收费">
+            <el-select v-model="form.feePayer" clearable filterable allow-create default-first-option placeholder="招标人 / 中标人 / 其他" style="width: 100%;">
+              <el-option label="招标人" value="招标人" />
+              <el-option label="中标人" value="中标人" />
+              <el-option label="其他" value="其他" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="费率 / 打折">
+            <el-input v-model="form.feeRate" placeholder="如：中标额 × 0.80%" />
+          </el-form-item>
+          <el-form-item label="金额估算">
+            <el-switch v-model="form.isEstimated" active-text="估算" inactive-text="据实" />
+          </el-form-item>
+          <el-form-item v-for="i in [1, 2, 3]" :key="'pay' + i" :label="'第 ' + i + ' 期'">
+            <div style="display:flex; gap:6px; width:100%;">
+              <el-input v-model="form['paymentRatio' + i]" type="number" placeholder="比例%">
+                <template #append>%</template>
+              </el-input>
+              <el-input v-model="form['paymentAmount' + i]" type="number" placeholder="金额（万元）">
+                <template #append>万</template>
+              </el-input>
+              <el-input v-model="form['paymentNote' + i]" placeholder="说明（选填）" />
+            </div>
           </el-form-item>
           <el-form-item label="合同日期">
             <el-input v-model="form.contractDateRaw" placeholder="如 2022 / 2022-03 / 2022-03-10" />
@@ -6093,6 +6360,1063 @@ app.component('admin-contract-ledger-page', {
           <el-button type="primary" :loading="formSaving" @click="saveForm">保存</el-button>
         </template>
       </el-dialog>
+    </div>
+  `
+});
+
+// ============================================
+// 看板配置页（管理员）：节点模板 / 时间推断规则 / 费用类别字典
+// ============================================
+app.component('board-settings-page', {
+  emits: ['open-settings'],
+  props: {
+    currentUser: { type: Object, default: null }
+  },
+  data() {
+    return {
+      loading: false,
+      saving: false,
+      settings: {
+        nodeTemplates: { tender: [], cost: [], consult: [] },
+        timeRules: [],
+        watchBufferDays: 0
+      },
+      categories: [],
+      newCategory: { name: '', flowTypes: ['invoice', 'receipt'], summaryScope: 'income', sortOrder: 70, enabled: true }
+    };
+  },
+  computed: {
+    tenderNodes() {
+      return (this.settings.nodeTemplates && this.settings.nodeTemplates.tender) || [];
+    },
+    flowTypeOptions() {
+      return [
+        { code: 'invoice', label: '开票' },
+        { code: 'receipt', label: '到账' },
+        { code: 'cost', label: '成本' },
+        { code: 'refund', label: '退付' }
+      ];
+    },
+    scopeOptions() {
+      return [
+        { code: 'income', label: '收入' },
+        { code: 'cost', label: '成本' },
+        { code: 'single', label: '单列（不进收入与成本）' },
+        { code: 'auto', label: '按发生类型' }
+      ];
+    }
+  },
+  async mounted() {
+    await this.load();
+  },
+  methods: {
+    async load() {
+      this.loading = true;
+      try {
+        const [res, catRes] = await Promise.all([API.getBoardSettings(), API.getFinanceCategories()]);
+        const s = res.settings || {};
+        this.settings = {
+          nodeTemplates: s.nodeTemplates || { tender: [], cost: [], consult: [] },
+          timeRules: s.timeRules || [],
+          watchBufferDays: s.watchBufferDays || 0
+        };
+        this.categories = catRes.items || [];
+      } catch (error) {
+        ElMessage.error('加载看板配置失败: ' + error.message);
+      }
+      this.loading = false;
+    },
+    addRule() {
+      this.settings.timeRules.push({ id: '', from: 'announce', to: 'win_notice', days: 5, enabled: true });
+    },
+    removeRule(idx) {
+      this.settings.timeRules.splice(idx, 1);
+    },
+    async saveSettings() {
+      this.saving = true;
+      try {
+        const res = await API.saveBoardSettings(this.settings);
+        if (res.settings) this.settings = res.settings;
+        ElMessage.success('看板配置已保存');
+      } catch (error) {
+        ElMessage.error(error.message || '保存失败');
+      }
+      this.saving = false;
+    },
+    flowTypeLabels(cat) {
+      const map = { invoice: '开票', receipt: '到账', cost: '成本', refund: '退付' };
+      return (cat.flowTypes || []).map((t) => map[t] || t).join(' / ');
+    },
+    scopeLabel(scope) {
+      const item = this.scopeOptions.find((s) => s.code === scope);
+      return item ? item.label : scope;
+    },
+    async toggleCategory(cat) {
+      try {
+        await API.updateFinanceCategory(cat.key, { enabled: !cat.enabled });
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '操作失败');
+      }
+    },
+    async addCategory() {
+      const name = String(this.newCategory.name || '').trim();
+      if (!name) { ElMessage.warning('请输入费用类别名称'); return; }
+      if (!this.newCategory.flowTypes || this.newCategory.flowTypes.length === 0) { ElMessage.warning('请选择适用发生类型'); return; }
+      try {
+        await API.createFinanceCategory({
+          name,
+          flowTypes: this.newCategory.flowTypes,
+          summaryScope: this.newCategory.summaryScope,
+          sortOrder: this.newCategory.sortOrder
+        });
+        ElMessage.success('费用类别已添加');
+        this.newCategory = { name: '', flowTypes: ['invoice', 'receipt'], summaryScope: 'income', sortOrder: 70, enabled: true };
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '添加失败');
+      }
+    },
+    async removeCategory(cat) {
+      try {
+        await ElMessageBox.confirm(`确定删除费用类别「${cat.name}」吗？已被流水使用的类别不能删除，可改为停用。`, '删除费用类别', {
+          confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning'
+        });
+      } catch (e) { return; }
+      try {
+        await API.deleteFinanceCategory(cat.key);
+        ElMessage.success('已删除');
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '删除失败');
+      }
+    }
+  },
+  template: `
+    <div class="page-container">
+      <div class="page-head">
+        <div>
+          <div class="head-title">看板配置</div>
+          <div class="cl-subtitle">节点模板（按类别）、时间推断规则与建议关注缓冲、费用类别字典</div>
+        </div>
+      </div>
+      <div style="padding: 20px;" v-loading="loading">
+        <h3 style="margin: 0 0 10px; font-size: 14px;">节点模板 · 招标代理（7 节点）</h3>
+        <el-table :data="tenderNodes" size="small" border style="max-width: 760px; margin-bottom: 8px;">
+          <el-table-column label="节点 key" width="140"><template #default="{ row }">{{ row.key }}</template></el-table-column>
+          <el-table-column label="展示名称" width="220">
+            <template #default="{ row }"><el-input v-model="row.label" size="small" /></template>
+          </el-table-column>
+          <el-table-column label="责任人 / 角色">
+            <template #default="{ row }"><el-input v-model="row.owner" size="small" placeholder="如：王青平 / 财务" /></template>
+          </el-table-column>
+        </el-table>
+        <div style="font-size:12px; color:#909399; margin-bottom:18px;">
+          造价、咨询节点模板待业务确认（未配置前这两类项目显示「节点待定」，不计进度）
+        </div>
+
+        <h3 style="margin: 0 0 10px; font-size: 14px;">时间推断规则（用于预期日期与「建议关注」）</h3>
+        <el-table :data="settings.timeRules" size="small" border style="max-width: 860px; margin-bottom: 8px;">
+          <el-table-column label="触发节点（已完成）" width="220">
+            <template #default="{ row }">
+              <el-select v-model="row.from" size="small" style="width:100%;">
+                <el-option v-for="n in tenderNodes" :key="n.key" :label="n.label" :value="n.key" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="预期节点（未完成）" width="220">
+            <template #default="{ row }">
+              <el-select v-model="row.to" size="small" style="width:100%;">
+                <el-option v-for="n in tenderNodes" :key="n.key" :label="n.label" :value="n.key" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="间隔（天）" width="140">
+            <template #default="{ row }"><el-input-number v-model="row.days" :min="0" :max="3650" size="small" controls-position="right" style="width:110px;" /></template>
+          </el-table-column>
+          <el-table-column label="启用" width="80">
+            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
+          </el-table-column>
+          <el-table-column label="操作" width="80">
+            <template #default="{ $index }"><el-button size="small" type="danger" text @click="removeRule($index)">删除</el-button></template>
+          </el-table-column>
+        </el-table>
+        <div style="display:flex; gap:12px; align-items:center; margin-bottom: 10px;">
+          <el-button size="small" @click="addRule">+ 添加规则</el-button>
+          <span style="font-size:12px; color:#606266;">建议关注缓冲：超过预期日期</span>
+          <el-input-number v-model="settings.watchBufferDays" :min="0" :max="365" size="small" controls-position="right" style="width:100px;" />
+          <span style="font-size:12px; color:#606266;">天仍未完成，才标记「建议关注」</span>
+          <el-button type="primary" size="small" :loading="saving" @click="saveSettings">保存节点与规则配置</el-button>
+        </div>
+        <div style="font-size:12px; color:#909399; margin-bottom:22px;">
+          说明：节点完成时间优先取文档内业务日期；预期日期 = 触发节点完成日期 + 间隔天数（多条命中取最早）
+        </div>
+
+        <h3 style="margin: 0 0 10px; font-size: 14px;">费用类别字典</h3>
+        <el-table :data="categories" size="small" border style="max-width: 860px; margin-bottom: 10px;">
+          <el-table-column label="类别名称" width="130"><template #default="{ row }">{{ row.name }}</template></el-table-column>
+          <el-table-column label="适用发生类型" width="170"><template #default="{ row }">{{ flowTypeLabels(row) }}</template></el-table-column>
+          <el-table-column label="汇总口径" width="190"><template #default="{ row }">{{ scopeLabel(row.summaryScope) }}</template></el-table-column>
+          <el-table-column label="启用" width="80">
+            <template #default="{ row }"><el-switch :model-value="row.enabled" @change="toggleCategory(row)" /></template>
+          </el-table-column>
+          <el-table-column label="操作">
+            <template #default="{ row }"><el-button size="small" type="danger" text @click="removeCategory(row)">删除</el-button></template>
+          </el-table-column>
+        </el-table>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; max-width: 900px;">
+          <el-input v-model="newCategory.name" placeholder="新类别名称" size="small" style="width:140px;" />
+          <el-checkbox-group v-model="newCategory.flowTypes" style="display:inline-flex; gap:6px;">
+            <el-checkbox v-for="ft in flowTypeOptions" :key="ft.code" :label="ft.code">{{ ft.label }}</el-checkbox>
+          </el-checkbox-group>
+          <el-select v-model="newCategory.summaryScope" size="small" style="width:190px;">
+            <el-option v-for="s in scopeOptions" :key="s.code" :label="s.label" :value="s.code" />
+          </el-select>
+          <el-button size="small" type="primary" plain @click="addCategory">+ 添加费用类别</el-button>
+        </div>
+      </div>
+    </div>
+  `
+});
+
+// ============================================
+// 项目看板（只读投影）
+// ============================================
+app.component('project-board-page', {
+  emits: ['open-settings'],
+  props: {
+    currentUser: { type: Object, default: null }
+  },
+  data() {
+    return {
+      loading: false,
+      items: [],
+      stats: {},
+      categoryCounts: {},
+      departments: [],
+      filters: { category: '', company: '', departmentId: '', search: '' },
+      detailVisible: false,
+      detailLoading: false,
+      detail: null
+    };
+  },
+  computed: {
+    categoryTabs() {
+      const c = this.categoryCounts || {};
+      return [
+        { code: '', label: '全部类别', count: c.all || 0 },
+        { code: 'tender', label: '招标代理', count: c.tender || 0 },
+        { code: 'cost', label: '造价咨询', count: c.cost || 0 },
+        { code: 'consult', label: '咨询', count: c.consult || 0 }
+      ];
+    }
+  },
+  async mounted() {
+    await this.loadDepartments();
+    await this.load();
+  },
+  methods: {
+    async loadDepartments() {
+      try {
+        const res = await API.getDepartmentRules();
+        this.departments = res.departments || [];
+      } catch (e) { this.departments = []; }
+    },
+    async load() {
+      this.loading = true;
+      try {
+        const res = await API.getBoardOverview(this.filters);
+        this.items = res.items || [];
+        this.stats = res.stats || {};
+        this.categoryCounts = res.categoryCounts || {};
+      } catch (error) {
+        ElMessage.error('加载项目看板失败: ' + error.message);
+      }
+      this.loading = false;
+    },
+    setCategory(code) {
+      this.filters.category = code;
+      this.load();
+    },
+    fmtWan(cents) {
+      if (cents === null || cents === undefined) return '—';
+      const n = Number(cents);
+      if (!Number.isFinite(n)) return '—';
+      return (n / 1000000).toFixed(2);
+    },
+    percent(item) {
+      if (!item.templateAvailable || !item.progressTotal) return 0;
+      return Math.round((item.progressDone / item.progressTotal) * 100);
+    },
+    nodeTitle(node) {
+      if (!node) return '';
+      if (node.done) return `${node.label}：${node.date || '已完成'}`;
+      if (node.state === 'waiting') return `${node.label}：等待回款`;
+      if (node.state === 'current') return `${node.label}：当前节点`;
+      return `${node.label}：未完成`;
+    },
+    paymentSummary(pt) {
+      if (!pt) return '未提取';
+      const parts = [];
+      if (pt.feePayer) parts.push(`向${pt.feePayer}`);
+      if (pt.feeRate) parts.push(pt.feeRate);
+      (pt.batches || []).forEach((b) => {
+        const s = [];
+        if (b.ratio != null) s.push(`${b.ratio}%`);
+        if (b.amount != null) s.push(`${b.amount}万`);
+        if (s.length) parts.push(s.join('/'));
+      });
+      return parts.join(' · ') || '未提取';
+    },
+    async openDetail(row) {
+      this.detailVisible = true;
+      this.detailLoading = true;
+      this.detail = null;
+      try {
+        this.detail = await API.getBoardProject(row.id);
+      } catch (error) {
+        ElMessage.error('加载项目详情失败: ' + error.message);
+        this.detailVisible = false;
+      }
+      this.detailLoading = false;
+    },
+    fmtDate(v) {
+      return v ? String(v).slice(0, 10) : '—';
+    },
+    nodeSubText(n) {
+      if (n.done) return n.date || '已完成';
+      if (n.watch) return `预期 ${n.expectedDate || '—'} · 建议关注`;
+      if (n.expectedDate) return `预期 ${n.expectedDate}`;
+      if (n.state === 'waiting') return '等待回款';
+      if (n.state === 'current') return '当前节点';
+      return '—';
+    },
+    exportBoard() {
+      try {
+        const rows = [['项目编号', '项目名称', '类别', '公司', '地域', '归属部门', '进度', '当前节点', '状态', '应收(万元)', '已开票(万元)', '已到账(万元)', '未到账(万元)', '已发生成本(万元)', '回款条款']];
+        this.items.forEach((it) => {
+          rows.push([
+            it.projectNo, it.name, it.categoryName, it.companyLabel, it.region, it.departmentName,
+            it.templateAvailable ? it.progressDone + '/' + it.progressTotal : '节点待定',
+            it.watchNodeLabel || it.currentNodeLabel || '',
+            it.statusText,
+            this.fmtWan(it.finance.receivableCents), this.fmtWan(it.finance.invoiceCents),
+            this.fmtWan(it.finance.receiptCents), this.fmtWan(it.finance.unreceivedCents),
+            this.fmtWan(it.finance.costCents), this.paymentSummary(it.paymentTerms)
+          ]);
+        });
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, '项目看板');
+        const d = new Date();
+        const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+        XLSX.writeFile(wb, `项目看板_${stamp}.xlsx`);
+      } catch (e) {
+        ElMessage.error('导出失败: ' + e.message);
+      }
+    }
+  },
+  template: `
+    <div class="page-container">
+      <div class="page-head">
+        <div>
+          <div class="head-title">项目看板</div>
+          <div class="cl-subtitle">归档为唯一数据源 · 看板只读投影 · 节点进度由归档材料推导</div>
+        </div>
+        <div class="head-actions">
+          <el-button @click="exportBoard">导出看板</el-button>
+        </div>
+      </div>
+      <div style="padding: 20px;" v-loading="loading">
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
+          <div class="seg" style="display:inline-flex; border:1px solid #dcdfe6; border-radius:3px; overflow:hidden;">
+            <button
+              v-for="tab in categoryTabs" :key="tab.code" type="button"
+              :style="{ padding:'5px 12px', border:'none', cursor:'pointer', fontSize:'12px', background: filters.category === tab.code ? '#409eff' : '#fff', color: filters.category === tab.code ? '#fff' : '#606266' }"
+              @click="setCategory(tab.code)"
+            >{{ tab.label }} {{ tab.count }}</button>
+          </div>
+          <el-select v-model="filters.company" placeholder="全部公司" clearable style="width:130px;" @change="load">
+            <el-option label="中交建设" value="zjjs" />
+            <el-option label="中交咨询" value="zjgc" />
+          </el-select>
+          <el-select v-model="filters.departmentId" placeholder="全部部门" clearable style="width:130px;" @change="load">
+            <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+          </el-select>
+          <el-input v-model="filters.search" placeholder="搜索项目名称/编号" clearable style="width:220px;" @keyup.enter="load" @clear="load" />
+          <el-button @click="load">查询</el-button>
+        </div>
+
+        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px;">
+          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
+            <div style="font-size:12px; color:#909399;">在办项目</div>
+            <div style="font-size:24px; font-weight:300;">{{ stats.inProgress || 0 }}</div>
+            <div style="font-size:12px; color:#909399;">招标代理 {{ categoryCounts.tender || 0 }} · 造价 {{ categoryCounts.cost || 0 }} · 咨询 {{ categoryCounts.consult || 0 }}</div>
+          </div>
+          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
+            <div style="font-size:12px; color:#909399;">建议关注</div>
+            <div style="font-size:24px; font-weight:300;">{{ stats.watchCount || 0 }}</div>
+            <div style="font-size:12px; color:#909399;">按推断规则（可在看板配置调整）</div>
+          </div>
+          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
+            <div style="font-size:12px; color:#909399;">应收未到账（万元）</div>
+            <div style="font-size:24px; font-weight:300;">{{ fmtWan(stats.receivableOutstandingCents) }}</div>
+            <div style="font-size:12px; color:#909399;">回款条款来自项目归档合同</div>
+          </div>
+          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
+            <div style="font-size:12px; color:#909399;">本月流水</div>
+            <div style="font-size:24px; font-weight:300;">{{ stats.monthFlowCount || 0 }} 笔</div>
+            <div style="font-size:12px; color:#909399;">到账 {{ fmtWan(stats.monthReceiptCents) }} · 开票 {{ fmtWan(stats.monthInvoiceCents) }} · 成本 {{ fmtWan(stats.monthCostCents) }}</div>
+          </div>
+        </div>
+
+        <el-table :data="items" stripe size="small" style="width:100%;" row-key="id">
+          <el-table-column label="项目编号" width="170">
+            <template #default="{ row }"><span style="font-family:monospace;">{{ row.projectNo || '—' }}</span></template>
+          </el-table-column>
+          <el-table-column label="项目名称" min-width="260">
+            <template #default="{ row }">
+              <a href="javascript:;" @click="openDetail(row)" :style="{ color: row.isLegacy ? '#909399' : '#2563eb' }">{{ row.name }}</a>
+              <el-tag v-if="row.isLegacy" size="small" type="info" style="margin-left:4px;">历史</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="类别" width="90">
+            <template #default="{ row }"><el-tag size="small" effect="plain">{{ row.categoryName }}</el-tag></template>
+          </el-table-column>
+          <el-table-column label="地域 / 部门" width="150">
+            <template #default="{ row }">{{ row.region || '—' }} / {{ row.departmentName || '—' }}</template>
+          </el-table-column>
+          <el-table-column label="进度" width="160">
+            <template #default="{ row }">
+              <template v-if="row.templateAvailable">
+                <el-progress :percentage="percent(row)" :stroke-width="8" :show-text="false" style="width:90px; display:inline-block; vertical-align:middle;" />
+                <span style="font-size:12px; color:#909399; margin-left:4px;">{{ row.progressDone }}/{{ row.progressTotal }}</span>
+              </template>
+              <el-tag v-else size="small" type="info" effect="plain">节点待定</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="回款条款" min-width="180" show-overflow-tooltip>
+            <template #default="{ row }">{{ paymentSummary(row.paymentTerms) }}</template>
+          </el-table-column>
+          <el-table-column label="应收" width="90" align="right">
+            <template #default="{ row }">{{ fmtWan(row.finance.receivableCents) }}</template>
+          </el-table-column>
+          <el-table-column label="已开票" width="90" align="right">
+            <template #default="{ row }">{{ fmtWan(row.finance.invoiceCents) }}</template>
+          </el-table-column>
+          <el-table-column label="已到账" width="90" align="right">
+            <template #default="{ row }">{{ fmtWan(row.finance.receiptCents) }}</template>
+          </el-table-column>
+          <el-table-column label="未到账" width="90" align="right">
+            <template #default="{ row }">{{ fmtWan(row.finance.unreceivedCents) }}</template>
+          </el-table-column>
+          <el-table-column label="已发生成本" width="100" align="right">
+            <template #default="{ row }">{{ fmtWan(row.finance.costCents) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="180">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.statusText === '已完成' ? 'success' : (row.statusText === '建议关注' ? 'warning' : 'info')" effect="plain">{{ row.statusText }}</el-tag>
+              <span v-if="row.statusText === '建议关注'" style="font-size:12px; color:#e6a23c; margin-left:4px;">{{ row.watchNodeLabel }}</span>
+              <span v-else-if="row.currentNodeLabel && row.statusText === '进行中'" style="font-size:12px; color:#909399; margin-left:4px;">{{ row.currentNodeLabel }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <el-drawer v-model="detailVisible" title="项目看板详情" size="760px" destroy-on-close>
+          <div v-loading="detailLoading">
+            <template v-if="detail && detail.project">
+              <div style="margin-bottom:12px;">
+                <span style="font-family:monospace; color:#909399;">{{ detail.project.projectNo }}</span>
+                <b style="margin-left:8px;">{{ detail.project.name }}</b>
+                <el-tag size="small" effect="plain" style="margin-left:6px;">{{ detail.project.categoryName }}</el-tag>
+                <el-tag size="small" type="info" style="margin-left:4px;">{{ detail.project.companyLabel }}</el-tag>
+              </div>
+
+              <div v-if="detail.project.templateAvailable" style="display:flex; gap:6px; overflow-x:auto; padding:10px 0; border-top:1px solid #ebeef5; border-bottom:1px solid #ebeef5; margin-bottom:12px;">
+                <div v-for="n in detail.nodes" :key="n.key" :title="nodeTitle(n)" style="flex:1; min-width:92px; text-align:center;">
+                  <div :style="{ width:'18px', height:'18px', borderRadius:'50%', margin:'0 auto 4px', border: n.done ? '2px solid #67c23a' : (n.state === 'current' ? '2px solid #e6a23c' : (n.state === 'waiting' ? '2px dashed #409eff' : '2px solid #dcdfe6')), background: n.done ? '#67c23a' : '#fff', color:'#fff', fontSize:'11px', lineHeight:'14px' }">{{ n.done ? '✓' : '' }}</div>
+                  <div style="font-size:12px;" :style="{ color: n.done ? '#606266' : (n.watch ? '#e6a23c' : (n.state === 'todo' ? '#c0c4cc' : '#e6a23c')) }">{{ n.label }}</div>
+                  <div style="font-size:11px;" :style="{ color: n.watch ? '#e6a23c' : '#909399' }">{{ nodeSubText(n) }}</div>
+                </div>
+              </div>
+              <div v-else style="padding:10px 0; color:#909399; border-top:1px solid #ebeef5; border-bottom:1px solid #ebeef5; margin-bottom:12px;">{{ detail.project.categoryName }}节点模板待业务确认，暂不计算进度</div>
+
+              <h4 style="margin:12px 0 6px; font-size:13px;">回款条款（来自项目归档合同 · 只读）</h4>
+              <div v-if="detail.paymentTerms" style="font-size:12px; line-height:1.9; color:#606266;">
+                <div>向谁收费：{{ detail.paymentTerms.feePayer || '—' }} ｜ 费率/打折：{{ detail.paymentTerms.feeRate || '—' }} ｜ 估算：{{ detail.paymentTerms.isEstimated ? '是' : '否' }}</div>
+                <div v-for="b in detail.paymentTerms.batches" :key="b.index">第 {{ b.index }} 期：{{ b.ratio != null ? b.ratio + '%' : '—' }} · {{ b.amount != null ? b.amount + ' 万' : '—' }} {{ b.note ? '（' + b.note + '）' : '' }}</div>
+                <div v-if="detail.paymentTerms.totalWan != null">合计：{{ detail.paymentTerms.totalWan }} 万元</div>
+              </div>
+              <div v-else style="font-size:12px; color:#909399;">未提取到回款条款（请在项目归档合同提取或复核页填写）</div>
+
+              <h4 style="margin:14px 0 6px; font-size:13px;">财务数据（财务工作台流水汇总 · 只读）</h4>
+              <div style="display:flex; gap:16px; font-size:12px; color:#606266; line-height:1.9; flex-wrap:wrap;">
+                <div>已开票（收入）：<b>{{ fmtWan(detail.finance.summary.income.invoiceCents) }}</b> 万 ｜ 已到账（收入）：<b>{{ fmtWan(detail.finance.summary.income.receiptCents) }}</b> 万</div>
+                <div>已发生成本：<b>{{ fmtWan(detail.finance.summary.cost.costCents) }}</b> 万</div>
+                <div>保证金已收待退：<b>{{ fmtWan(detail.finance.summary.deposit.pendingCents) }}</b> 万（已收 {{ fmtWan(detail.finance.summary.deposit.receivedCents) }} / 已退 {{ fmtWan(detail.finance.summary.deposit.refundedCents) }}，不进收入与成本）</div>
+                <div>共 {{ detail.finance.summary.flowCount }} 笔流水</div>
+              </div>
+              <el-table v-if="detail.finance.flows && detail.finance.flows.length" :data="detail.finance.flows" size="small" style="width:100%; margin-top:8px;">
+                <el-table-column label="发生日期" width="100"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
+                <el-table-column label="类型" width="66"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
+                <el-table-column label="费用类别" width="86"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
+                <el-table-column label="金额(万)" width="90" align="right"><template #default="{ row }">{{ row.amountWan.toFixed(2) }}</template></el-table-column>
+                <el-table-column label="备注" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
+                <el-table-column label="状态" width="80"><template #default="{ row }">{{ row.isReversed ? '已冲正' : (row.isReversal ? '冲正条目' : '正常') }}</template></el-table-column>
+              </el-table>
+
+              <h4 style="margin:14px 0 6px; font-size:13px;">归档完整度</h4>
+              <div v-if="detail.completeness" style="font-size:12px; color:#606266;">
+                {{ detail.completeness.have }} / {{ detail.completeness.total }} 项
+                <span v-if="detail.completeness.missing && detail.completeness.missing.length" style="color:#909399;">（缺：{{ detail.completeness.missing.join('、') }}）</span>
+              </div>
+              <div v-else style="font-size:12px; color:#909399;">—</div>
+
+              <h4 style="margin:14px 0 6px; font-size:13px;">项目主数据（来自归档 · 只读）</h4>
+              <div style="font-size:12px; color:#606266; line-height:1.9;">
+                <div>项目编号：{{ detail.master.projectNo || '—' }} ｜ 类别：{{ detail.master.categoryName }} ｜ 公司：{{ detail.master.companyName }}</div>
+                <div>地域：{{ detail.master.region || '—' }} ｜ 归属部门：{{ detail.master.departmentName }}</div>
+                <div>业主/委托单位：{{ detail.master.clientUnit || '—' }} ｜ 项目负责人：{{ detail.master.projectManager || '—' }} ｜ 技术负责人：{{ detail.master.techManager || '—' }}</div>
+                <div>总投资：{{ detail.master.totalInvestment || '—' }} 万元 ｜ 合同金额：{{ detail.master.contractAmount || '—' }} 万元 ｜ 委托金额：{{ detail.master.entrustAmount || '—' }} 万元</div>
+              </div>
+            </template>
+          </div>
+        </el-drawer>
+      </div>
+    </div>
+  `
+});
+
+// ============================================
+// 财务工作台（唯一流水录入入口）
+// ============================================
+app.component('finance-workbench-page', {
+  emits: ['open-settings'],
+  props: {
+    currentUser: { type: Object, default: null }
+  },
+  data() {
+    const now = new Date();
+    return {
+      projects: [],
+      categories: [],
+      selectedProjectId: '',
+      year: now.getFullYear(),
+      month: now.getMonth() + 1,
+      flows: [],
+      summary: null,
+      loading: false,
+      submitting: false,
+      importVisible: false,
+      importRows: [],
+      importFileName: '',
+      importErrors: [],
+      importResult: null,
+      importing: false,
+      form: {
+        projectId: '',
+        flowType: 'receipt',
+        categoryKey: '',
+        amountWan: '',
+        occurDate: this.today(),
+        remark: ''
+      }
+    };
+  },
+  computed: {
+    flowTypes() {
+      return [
+        { code: 'invoice', label: '开票' },
+        { code: 'receipt', label: '到账' },
+        { code: 'cost', label: '成本' }
+      ];
+    },
+    categoriesForType() {
+      const t = this.form.flowType;
+      return this.categories.filter((c) => c.enabled !== false);
+    },
+    yearOptions() {
+      const y = new Date().getFullYear();
+      return [y, y - 1, y - 2, y - 3];
+    },
+    previewText() {
+      const p = this.projects.find((x) => x.projectId === this.form.projectId || x.id === this.form.projectId);
+      const cat = this.categories.find((c) => c.key === this.form.categoryKey);
+      const ft = this.flowTypes.find((f) => f.code === this.form.flowType);
+      return `${p ? p.projectName || p.name : '未选项目'} · ${ft ? ft.label : ''} · ${cat ? cat.name : '未选类别'} · ${this.form.amountWan || '0'} 万 · ${this.form.occurDate}`;
+    }
+  },
+  async mounted() {
+    await this.loadCategories();
+    await this.loadProjects();
+    this.form.projectId = this.selectedProjectId;
+  },
+  methods: {
+    today() {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    },
+    async loadCategories() {
+      try {
+        const res = await API.getFinanceCategories();
+        this.categories = res.items || [];
+      } catch (e) { this.categories = []; }
+    },
+    async loadProjects() {
+      try {
+        const res = await DB.getProjects({ page: 1, pageSize: 1000 });
+        this.projects = (res.projects || []).map((p) => ({
+          id: p.projectId, projectId: p.projectId, projectNo: p.projectNo || '',
+          name: p.projectName, projectName: p.projectName, categoryName: p.categoryName || ''
+        }));
+      } catch (e) { this.projects = []; }
+    },
+    categoryDisabled(cat) {
+      return !(cat.flowTypes || []).includes(this.form.flowType);
+    },
+    setFlowType(code) {
+      this.form.flowType = code;
+      if (this.form.categoryKey) {
+        const cat = this.categories.find((c) => c.key === this.form.categoryKey);
+        if (cat && !(cat.flowTypes || []).includes(code)) this.form.categoryKey = '';
+      }
+    },
+    async onProjectChange() {
+      this.selectedProjectId = this.form.projectId;
+      await this.loadFlows();
+    },
+    async loadFlows() {
+      if (!this.selectedProjectId) { this.flows = []; this.summary = null; return; }
+      this.loading = true;
+      try {
+        const res = await API.listFinanceFlows(this.selectedProjectId, { year: this.year, month: this.month });
+        this.flows = res.items || [];
+        this.summary = res.summary || null;
+      } catch (error) {
+        ElMessage.error('加载流水失败: ' + error.message);
+      }
+      this.loading = false;
+    },
+    async submitFlow() {
+      if (this.submitting) return;
+      if (!this.form.projectId) { ElMessage.warning('请选择项目'); return; }
+      if (!this.form.categoryKey) { ElMessage.warning('请选择费用类别'); return; }
+      if (!this.form.amountWan || Number(this.form.amountWan) <= 0) { ElMessage.warning('请输入大于 0 的金额（万元）'); return; }
+      if (!this.form.occurDate) { ElMessage.warning('请选择发生日期'); return; }
+      this.submitting = true;
+      try {
+        await API.createFinanceFlow({
+          projectId: this.form.projectId,
+          flowType: this.form.flowType,
+          categoryKey: this.form.categoryKey,
+          amountWan: this.form.amountWan,
+          occurDate: this.form.occurDate,
+          remark: this.form.remark
+        });
+        ElMessage.success('流水已录入');
+        // 提交后不跳页、只清金额和费用类别，项目保持选中
+        this.form.amountWan = '';
+        this.form.categoryKey = '';
+        this.form.remark = '';
+        this.selectedProjectId = this.form.projectId;
+        await this.loadFlows();
+      } catch (error) {
+        ElMessage.error(error.message || '录入失败');
+      }
+      this.submitting = false;
+    },
+    async reverseFlow(row) {
+      if (row.reversedBy || row.isReversal) return;
+      try {
+        const { value } = await ElMessageBox.prompt('请输入冲正原因（必填，将生成负数冲正条目，原流水保留并标记已冲正）', '冲正流水', {
+          confirmButtonText: '确认冲正',
+          cancelButtonText: '取消',
+          inputValidator: (v) => (String(v || '').trim() ? true : '请填写冲正原因')
+        });
+        await API.reverseFinanceFlow(row.id, { remark: String(value || '').trim() });
+        ElMessage.success('已冲正');
+        await this.loadFlows();
+      } catch (error) {
+        if (error !== 'cancel' && error !== 'close' && error !== 'cancel') {
+          if (error && error.message) ElMessage.error(error.message);
+        }
+      }
+    },
+    fmtWan(cents) {
+      if (cents === null || cents === undefined) return '0.00';
+      return (Number(cents) / 1000000).toFixed(2);
+    },
+    flowStatusText(row) {
+      if (row.isReversed) return '已冲正';
+      if (row.isReversal) return '冲正条目';
+      return '正常';
+    },
+    exportFlows() {
+      if (!this.flows || this.flows.length === 0) { ElMessage.warning('当前没有可导出的流水'); return; }
+      const p = this.projects.find((x) => x.id === this.selectedProjectId) || {};
+      const rows = [['发生日期', '项目编号', '项目名称', '发生类型', '费用类别', '金额(万元)', '备注', '录入人', '状态']];
+      this.flows.forEach((f) => {
+        rows.push([f.occurDate, p.projectNo || '', p.projectName || '', f.flowTypeLabel, f.categoryName, f.amountWan.toFixed(2), f.remark || '', f.createdByName || '', this.flowStatusText(f)]);
+      });
+      try {
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, '流水明细');
+        XLSX.writeFile(wb, `流水明细_${this.year}${String(this.month).padStart(2, '0')}.xlsx`);
+      } catch (e) {
+        ElMessage.error('导出失败: ' + e.message);
+      }
+    },
+    openImport() {
+      this.importRows = [];
+      this.importFileName = '';
+      this.importErrors = [];
+      this.importResult = null;
+      this.importVisible = true;
+    },
+    handleImportFile(uploadFile) {
+      const file = uploadFile && uploadFile.file;
+      if (!file) return;
+      this.importFileName = file.name;
+      this.importResult = null;
+      this.importErrors = [];
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const wb = XLSX.read(new Uint8Array(ev.target.result), { type: 'array' });
+          const sheet = wb.Sheets[wb.SheetNames[0]];
+          const json = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+          this.importRows = json || [];
+          ElMessage.success(`已读取 ${this.importRows.length} 行数据`);
+        } catch (e) {
+          ElMessage.error('文件解析失败: ' + e.message);
+          this.importRows = [];
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    },
+    async submitImport() {
+      if (!this.importRows || this.importRows.length === 0) { ElMessage.warning('请先选择包含数据的 Excel / CSV 文件'); return; }
+      this.importing = true;
+      try {
+        const res = await API.importFinanceFlows(this.importRows);
+        this.importResult = res;
+        this.importErrors = res.errors || [];
+        if (res.successCount > 0) {
+          ElMessage.success(`成功导入 ${res.successCount} 笔${res.failedCount ? '，失败 ' + res.failedCount + ' 笔' : ''}`);
+          await this.loadFlows();
+        } else {
+          ElMessage.warning('没有成功导入的流水，请查看失败原因');
+        }
+      } catch (error) {
+        ElMessage.error(error.message || '导入失败');
+      }
+      this.importing = false;
+    }
+  },
+  template: `
+    <div class="page-container">
+      <div class="page-head">
+        <div>
+          <div class="head-title">财务工作台</div>
+          <div class="cl-subtitle">唯一流水录入入口 · 按笔录入 · 只追加不覆盖 · 录错走冲正 · 保证金单列不进收入与成本</div>
+        </div>
+      </div>
+      <div style="padding: 20px;">
+        <div style="border:1px solid #ebeef5; border-radius:4px; padding:14px; margin-bottom:16px; background:#fafafa;">
+          <div style="font-size:13px; font-weight:600; margin-bottom:10px;">录入一笔 <span style="font-weight:400; color:#909399; font-size:12px;">提交后生成流水，不可修改；选错走冲正</span></div>
+          <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
+            <div style="min-width:240px; flex:1;">
+              <div style="font-size:12px; color:#606266; margin-bottom:4px;">项目 *（搜索名称或编号）</div>
+              <el-select v-model="form.projectId" filterable clearable placeholder="选择项目" style="width:100%;" @change="onProjectChange">
+                <el-option v-for="p in projects" :key="p.id" :label="(p.projectNo ? p.projectNo + ' · ' : '') + p.projectName" :value="p.id" />
+              </el-select>
+            </div>
+            <div>
+              <div style="font-size:12px; color:#606266; margin-bottom:4px;">发生类型 *</div>
+              <el-radio-group v-model="form.flowType" @change="setFlowType">
+                <el-radio-button v-for="ft in flowTypes" :key="ft.code" :label="ft.code">{{ ft.label }}</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div>
+              <div style="font-size:12px; color:#606266; margin-bottom:4px;">金额（万元）*</div>
+              <el-input v-model="form.amountWan" type="number" placeholder="只填数字" style="width:130px;" />
+            </div>
+            <div>
+              <div style="font-size:12px; color:#606266; margin-bottom:4px;">发生日期 *</div>
+              <el-date-picker v-model="form.occurDate" type="date" value-format="YYYY-MM-DD" style="width:140px;" />
+            </div>
+            <div style="min-width:150px;">
+              <div style="font-size:12px; color:#606266; margin-bottom:4px;">备注</div>
+              <el-input v-model="form.remark" placeholder="选填，如 第2期款" />
+            </div>
+          </div>
+          <div style="margin-top:10px;">
+            <div style="font-size:12px; color:#606266; margin-bottom:4px;">费用类别 *（互斥项置灰）</div>
+            <el-radio-group v-model="form.categoryKey">
+              <el-radio-button v-for="c in categoriesForType" :key="c.key" :label="c.key" :disabled="categoryDisabled(c)">{{ c.name }}</el-radio-button>
+            </el-radio-group>
+            <span v-if="form.categoryKey === 'deposit'" style="margin-left:10px; font-size:12px; color:#e6a23c;">保证金：代收代付，单列不进收入</span>
+          </div>
+          <div style="margin-top:12px; display:flex; align-items:center; gap:12px;">
+            <span style="font-size:12px; color:#606266;">将生成流水：<b>{{ previewText }}</b></span>
+            <span style="flex:1;"></span>
+            <el-button @click="form.amountWan=''; form.categoryKey=''; form.remark='';">清空金额</el-button>
+            <el-button type="primary" :loading="submitting" @click="submitFlow">提交并继续录入</el-button>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+          <span style="font-size:12px; color:#606266;">当前项目流水：</span>
+          <el-select v-model="year" style="width:100px;" @change="loadFlows">
+            <el-option v-for="y in yearOptions" :key="y" :label="y + ' 年'" :value="y" />
+          </el-select>
+          <el-select v-model="month" style="width:90px;" @change="loadFlows">
+            <el-option v-for="m in 12" :key="m" :label="m + ' 月'" :value="m" />
+          </el-select>
+          <el-button @click="loadFlows">刷新</el-button>
+          <span v-if="!selectedProjectId" style="font-size:12px; color:#909399;">请先在上方选择项目查看 / 录入流水</span>
+          <span style="flex:1;"></span>
+          <el-button size="small" @click="openImport">批量导入</el-button>
+          <el-button size="small" @click="exportFlows">导出流水明细</el-button>
+        </div>
+
+        <el-table :data="flows" stripe size="small" v-loading="loading" style="width:100%;">
+          <el-table-column label="发生日期" width="110"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
+          <el-table-column label="类型" width="80"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
+          <el-table-column label="费用类别" width="100"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
+          <el-table-column label="金额（万）" width="110" align="right"><template #default="{ row }">{{ row.amountWan.toFixed(2) }}</template></el-table-column>
+          <el-table-column label="备注" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
+          <el-table-column label="录入人" width="100"><template #default="{ row }">{{ row.createdByName || '—' }}</template></el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag v-if="row.isReversed" size="small" type="info" effect="plain">已冲正</el-tag>
+              <el-tag v-else-if="row.isReversal" size="small" type="warning" effect="plain">冲正条目</el-tag>
+              <el-tag v-else size="small" type="success" effect="plain">正常</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button v-if="!row.isReversed && !row.isReversal" size="small" type="danger" text @click="reverseFlow(row)">冲正</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div v-if="summary" style="margin-top:10px; display:flex; gap:18px; font-size:12px; color:#606266; flex-wrap:wrap;">
+          <span>本期 <b>{{ summary.flowCount }}</b> 笔</span>
+          <span>收入 · 开票 <b>{{ fmtWan(summary.income.invoiceCents) }}</b> 万</span>
+          <span>收入 · 到账 <b>{{ fmtWan(summary.income.receiptCents) }}</b> 万</span>
+          <span>成本 <b>{{ fmtWan(summary.cost.costCents) }}</b> 万</span>
+          <span>保证金 <b>{{ fmtWan(summary.deposit.receivedCents) }}</b> 万（已退 {{ fmtWan(summary.deposit.refundedCents) }}，待退 {{ fmtWan(summary.deposit.pendingCents) }}，单列不进收入）</span>
+          <span style="color:#909399;">流水只追加，录错走冲正，不删除</span>
+        </div>
+      </div>
+
+      <el-dialog v-model="importVisible" title="批量导入流水（辅助）" width="620px" :close-on-click-modal="false">
+        <div style="font-size:12px; color:#606266; margin-bottom:10px; line-height:1.8;">
+          模板列：<b>项目编号 / 项目名称</b>（二选一）、<b>发生类型</b>（开票/到账/成本/退付）、<b>费用类别</b>（名称或 key）、<b>金额(万元)</b>、<b>发生日期</b>（YYYY-MM-DD）、<b>备注</b>。<br>
+          每行都走与单笔录入相同的校验；失败行在下方列出。
+        </div>
+        <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+          <el-upload :show-file-list="false" :http-request="handleImportFile" accept=".xlsx,.xls,.csv">
+            <el-button size="small">选择 Excel / CSV 文件</el-button>
+          </el-upload>
+          <span v-if="importFileName" style="font-size:12px; color:#606266;">{{ importFileName }}（{{ importRows.length }} 行）</span>
+          <span style="flex:1;"></span>
+          <el-button size="small" type="primary" :loading="importing" :disabled="importRows.length === 0" @click="submitImport">开始导入</el-button>
+        </div>
+        <div v-if="importResult" style="font-size:12px; margin-bottom:8px;">
+          成功 <b>{{ importResult.successCount }}</b> 笔，失败 <b>{{ importResult.failedCount }}</b> 笔
+        </div>
+        <el-table v-if="importErrors.length" :data="importErrors" size="small" border max-height="220">
+          <el-table-column label="行号" width="70"><template #default="{ row }">{{ row.row }}</template></el-table-column>
+          <el-table-column label="失败原因"><template #default="{ row }">{{ row.error }}</template></el-table-column>
+        </el-table>
+        <template #footer>
+          <el-button @click="importVisible = false">关闭</el-button>
+        </template>
+      </el-dialog>
+    </div>
+  `
+});
+
+// ============================================
+// 地域/分类 → 部门 规则配置页（管理员）
+// ============================================
+app.component('department-rules-page', {
+  emits: ['open-settings'],
+  props: {
+    currentUser: { type: Object, default: null }
+  },
+  data() {
+    return {
+      loading: false,
+      rules: [],
+      departments: [],
+      categories: [],
+      provinces: [],
+      newRule: { scopeType: 'region', scopeValue: '', departmentId: '' },
+      newCategoryRule: { scopeValue: '', departmentId: '' }
+    };
+  },
+  computed: {
+    regionRules() {
+      return this.rules.filter((r) => r.scopeType === 'region');
+    },
+    categoryRules() {
+      return this.rules.filter((r) => r.scopeType === 'category');
+    },
+    mappedProvinces() {
+      return new Set(this.regionRules.map((r) => r.scopeValue));
+    },
+    unmappedProvinces() {
+      return this.provinces.filter((p) => !this.mappedProvinces.has(p));
+    },
+    unmappedCategories() {
+      const mapped = new Set(this.categoryRules.map((r) => r.scopeValue));
+      return this.categories.filter((c) => !mapped.has(c.code));
+    }
+  },
+  async mounted() {
+    await this.load();
+  },
+  methods: {
+    async load() {
+      this.loading = true;
+      try {
+        const res = await API.getDepartmentRules();
+        this.rules = res.rules || [];
+        this.departments = res.departments || [];
+        this.categories = res.categories || [];
+        this.provinces = res.provinces || [];
+      } catch (error) {
+        ElMessage.error('加载部门规则失败: ' + error.message);
+      }
+      this.loading = false;
+    },
+    categoryLabel(code) {
+      const c = this.categories.find((x) => x.code === code);
+      return c ? c.name : code;
+    },
+    async onDeptChange(rule, departmentId) {
+      try {
+        await API.updateDepartmentRule(rule.id, { departmentId });
+        ElMessage.success('已保存，规则即时生效');
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '保存失败');
+        await this.load();
+      }
+    },
+    async removeRule(rule) {
+      try {
+        await ElMessageBox.confirm(
+          `确定删除「${rule.scopeType === 'region' ? rule.scopeValue : '分类：' + this.categoryLabel(rule.scopeValue)} → ${rule.departmentName || rule.departmentId}」这条规则吗？删除后该范围将不再自动归入任何部门。`,
+          '删除规则', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+        );
+      } catch (e) { return; }
+      try {
+        await API.deleteDepartmentRule(rule.id);
+        ElMessage.success('规则已删除');
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '删除失败');
+      }
+    },
+    async addRegionRule() {
+      const { scopeValue, departmentId } = this.newRule;
+      if (!scopeValue) { ElMessage.warning('请选择省份'); return; }
+      if (!departmentId) { ElMessage.warning('请选择归属部门'); return; }
+      try {
+        await API.createDepartmentRule({ scopeType: 'region', scopeValue, departmentId });
+        ElMessage.success('规则已添加');
+        this.newRule = { scopeType: 'region', scopeValue: '', departmentId: '' };
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '添加失败');
+      }
+    },
+    async addCategoryRule() {
+      const { scopeValue, departmentId } = this.newCategoryRule;
+      if (!scopeValue) { ElMessage.warning('请选择分类'); return; }
+      if (!departmentId) { ElMessage.warning('请选择归属部门'); return; }
+      try {
+        await API.createDepartmentRule({ scopeType: 'category', scopeValue, departmentId });
+        ElMessage.success('规则已添加');
+        this.newCategoryRule = { scopeValue: '', departmentId: '' };
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '添加失败');
+      }
+    }
+  },
+  template: `
+    <div class="page-container">
+      <div class="page-head">
+        <div>
+          <div class="head-title">地域部门配置</div>
+          <div class="cl-subtitle">项目与合同的归属部门按规则实时推导：分类规则优先于省份规则；未命中规则的仅特权用户可见</div>
+        </div>
+      </div>
+      <div style="padding: 20px;" v-loading="loading">
+        <h3 style="margin: 0 0 10px; font-size: 14px;">分类规则（优先）</h3>
+        <el-table :data="categoryRules" size="small" border style="margin-bottom: 12px; max-width: 720px;">
+          <el-table-column label="业务分类" width="160">
+            <template #default="{ row }">{{ categoryLabel(row.scopeValue) }}</template>
+          </el-table-column>
+          <el-table-column label="归属部门" width="220">
+            <template #default="{ row }">
+              <el-select :model-value="row.departmentId" size="small" style="width: 100%;" @change="(v) => onDeptChange(row, v)">
+                <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button size="small" type="danger" text @click="removeRule(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div v-if="unmappedCategories.length" style="display:flex; gap:8px; margin-bottom: 24px; max-width: 720px;">
+          <el-select v-model="newCategoryRule.scopeValue" placeholder="选择分类" size="small" style="width:160px;">
+            <el-option v-for="c in unmappedCategories" :key="c.code" :label="c.name" :value="c.code" />
+          </el-select>
+          <el-select v-model="newCategoryRule.departmentId" placeholder="选择部门" size="small" style="width:200px;">
+            <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+          </el-select>
+          <el-button size="small" type="primary" plain @click="addCategoryRule">+ 添加分类规则</el-button>
+        </div>
+
+        <h3 style="margin: 0 0 10px; font-size: 14px;">省份规则</h3>
+        <el-table :data="regionRules" size="small" border style="margin-bottom: 12px; max-width: 720px;">
+          <el-table-column label="省份" width="200">
+            <template #default="{ row }">{{ row.scopeValue }}</template>
+          </el-table-column>
+          <el-table-column label="归属部门" width="220">
+            <template #default="{ row }">
+              <el-select :model-value="row.departmentId" size="small" style="width: 100%;" @change="(v) => onDeptChange(row, v)">
+                <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+              </el-select>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button size="small" type="danger" text @click="removeRule(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div style="display:flex; gap:8px; align-items:center; max-width: 720px;">
+          <el-select v-model="newRule.scopeValue" placeholder="选择省份" size="small" filterable clearable style="width:200px;">
+            <el-option v-for="p in unmappedProvinces" :key="p" :label="p" :value="p" />
+          </el-select>
+          <el-select v-model="newRule.departmentId" placeholder="选择部门" size="small" style="width:200px;">
+            <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+          </el-select>
+          <el-button size="small" type="primary" plain @click="addRegionRule">+ 添加省份规则</el-button>
+          <span style="font-size:12px; color:#909399;">未映射省份的项目/合同仅管理员、财务、公司领导可见</span>
+        </div>
+      </div>
     </div>
   `
 });

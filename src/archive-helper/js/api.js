@@ -277,7 +277,9 @@ window.API = {
     paymentOnly = false,
     childOnly = false,
     missingCredit = false,
-    frameworkOnly = false
+    frameworkOnly = false,
+    company = '',
+    province = ''
   } = {}) {
     const params = new URLSearchParams();
     params.set('page', String(page));
@@ -287,7 +289,28 @@ window.API = {
     if (childOnly) params.set('childOnly', '1');
     if (missingCredit) params.set('missingCredit', '1');
     if (frameworkOnly) params.set('frameworkOnly', '1');
+    if (company) params.set('company', company);
+    if (province) params.set('province', province);
     return Http.get('/contracts?' + params.toString());
+  },
+
+  // ==========================================
+  // 地域/分类 → 部门 规则配置
+  // ==========================================
+  async getDepartmentRules() {
+    return Http.get('/department-rules');
+  },
+
+  async createDepartmentRule(data) {
+    return Http.post('/department-rules', data);
+  },
+
+  async updateDepartmentRule(id, data) {
+    return Http.put('/department-rules/' + encodeURIComponent(id), data);
+  },
+
+  async deleteDepartmentRule(id) {
+    return Http.del('/department-rules/' + encodeURIComponent(id));
   },
 
   async createContract(data) {
@@ -334,5 +357,70 @@ window.API = {
 
   async listContractProjects(contractId) {
     return Http.get('/contracts/' + encodeURIComponent(contractId) + '/projects');
+  },
+
+  // ==========================================
+  // 项目看板（只读投影）
+  // ==========================================
+  async getBoardOverview({ category = '', departmentId = '', company = '', region = '', search = '' } = {}) {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (departmentId) params.set('departmentId', departmentId);
+    if (company) params.set('company', company);
+    if (region) params.set('region', region);
+    if (search) params.set('search', search);
+    const q = params.toString();
+    return Http.get('/board/overview' + (q ? '?' + q : ''));
+  },
+
+  async getBoardProject(id) {
+    return Http.get('/board/project/' + encodeURIComponent(id));
+  },
+
+  async getBoardSettings() {
+    return Http.get('/board/settings');
+  },
+
+  async saveBoardSettings(settings) {
+    return Http.put('/board/settings', { settings });
+  },
+
+  // ==========================================
+  // 财务流水（财务工作台）
+  // ==========================================
+  async getFinanceCategories() {
+    return Http.get('/finance/categories');
+  },
+
+  async createFinanceCategory(data) {
+    return Http.post('/finance/categories', data);
+  },
+
+  async updateFinanceCategory(key, data) {
+    return Http.put('/finance/categories/' + encodeURIComponent(key), data);
+  },
+
+  async deleteFinanceCategory(key) {
+    return Http.del('/finance/categories/' + encodeURIComponent(key));
+  },
+
+  async importFinanceFlows(rows) {
+    return Http.post('/finance/flows/import', { rows });
+  },
+
+  async listFinanceFlows(projectId, { year = '', month = '' } = {}) {
+    const params = new URLSearchParams();
+    params.set('projectId', projectId);
+    if (year) params.set('year', String(year));
+    if (month) params.set('month', String(month));
+    return Http.get('/finance/flows?' + params.toString());
+  },
+
+  async createFinanceFlow(data) {
+    return Http.post('/finance/flows', data);
+  },
+
+  async reverseFinanceFlow(id, data) {
+    return Http.post('/finance/flows/' + encodeURIComponent(id) + '/reverse', data);
   }
 };

@@ -203,7 +203,7 @@ function isProjectOwner(project, userId) {
 }
 
 /**
- * 判断用户是否可访问项目：管理员 / 与项目所属部门相同
+ * 判断用户是否可访问项目：特权用户 / 按「分类/省份→部门」规则推导出的部门与用户部门一致
  * @param {Object|undefined} project
  * @param {string} userId
  * @returns {boolean}
@@ -214,11 +214,19 @@ function canAccessProject(project, userId) {
   const userMgmtDao = require('./userMgmtDao');
   if (userMgmtDao.isPrivilegedUser(userId)) return true;
 
-  if (!project.department_id) return false;
-
-  const db = getDb();
-  const me = db.prepare('SELECT department_id FROM users WHERE id = ?').get(userId);
-  return !!(me && me.department_id && me.department_id === project.department_id);
+  let departmentId = null;
+  try {
+    departmentId = require('../utils/departmentRules').resolveProjectDepartmentId(project);
+  } catch (e) {
+    departmentId = project.department_id || null;
+  }
+  if (departmentId) {
+    const db = getDb();
+    const me = db.prepare('SELECT department_id FROM users WHERE id = ?').get(userId);
+    return !!(me && me.department_id && me.department_id === departmentId);
+  }
+  // 未映射部门的项目（如新建时尚未选择地域）：创建人可访问，映射后按部门规则走
+  return project.created_by === userId;
 }
 
 /**
@@ -238,13 +246,12 @@ function touchProjectUpdater(projectId, userId, userName = '') {
 }
 
 /**
- * 管理员调整项目所属部门与临时归属人（归档前）
+ * 管理员调整项目临时归属人（归档前）；部门归属由规则表实时推导，不再手工修改
  * @param {string} projectId
  * @param {Object} params
  * @returns {Object|undefined} 更新后的项目（含部门名）
  */
 function reassignProjectOwnership(projectId, {
-  departmentId,
   ownerUserId,
   ownerUserName,
   updatedBy,
@@ -253,15 +260,13 @@ function reassignProjectOwnership(projectId, {
   const db = getDb();
   db.prepare(`
     UPDATE projects
-    SET department_id = ?,
-        created_by = ?,
+    SET created_by = ?,
         created_by_name = ?,
         updated_by = ?,
         updated_by_name = ?,
         updated_at = datetime('now')
     WHERE id = ?
   `).run(
-    departmentId,
     ownerUserId,
     ownerUserName || '',
     updatedBy,
@@ -310,8 +315,25 @@ function buildProjectVisibilityConditions({
 
   if (!isPrivileged) {
     if (departmentId) {
-      conditions.push('p.department_id = ?');
-      params.push(departmentId);
+      // 按「分类/省份 → 部门」规则实时推导可见范围
+      try {
+        const rule = require('../utils/departmentRules').buildProjectVisibilityRule(departmentId);
+        let sql = rule.sql;
+        params.push(...rule.params);
+        // 未命中任何规则的项目（尚未选择地域）：创建人自己可见，映射后自动跟随部门
+        if (userId) {
+          sql = `(${sql} OR (
+            NOT EXISTS (SELECT 1 FROM department_rules dr WHERE dr.scope_type = 'category' AND dr.scope_value = COALESCE(c.code, 'tender'))
+            AND NOT EXISTS (SELECT 1 FROM department_rules dr2 WHERE dr2.scope_type = 'region' AND dr2.scope_value = p.region)
+            AND p.created_by = ?
+          ))`;
+          params.push(userId);
+        }
+        conditions.push(sql);
+      } catch (e) {
+        conditions.push('(p.department_id = ? OR p.created_by = ?)');
+        params.push(departmentId, userId || '');
+      }
     } else if (userId) {
       conditions.push('p.created_by = ?');
       params.push(userId);
@@ -1148,7 +1170,23 @@ function getProjectProcurementType(projectId) {
  */
 function updateProjectRegion(projectId, region) {
   const db = getDb();
-  db.prepare(`UPDATE projects SET region = ?, updated_at = datetime('now') WHERE id = ?`).run(region || '', projectId);
+  const nextRegion = region || '';
+  db.prepare(`UPDATE projects SET region = ?, updated_at = datetime('now') WHERE id = ?`).run(nextRegion, projectId);
+  // 同步派生部门缓存（权限/统计按规则实时推导，此处仅兼容旧展示字段）
+  try {
+    const row = db.prepare(`
+      SELECT p.id, p.region, c.code AS category_code
+      FROM projects p LEFT JOIN project_categories c ON c.id = p.category_id
+      WHERE p.id = ?
+    `).get(projectId);
+    if (row) {
+      const deptId = require('../utils/departmentRules').resolveDepartmentId({
+        categoryCode: row.category_code || '',
+        region: row.region || ''
+      });
+      if (deptId) db.prepare('UPDATE projects SET department_id = ? WHERE id = ?').run(deptId, projectId);
+    }
+  } catch (e) { /* 忽略 */ }
 }
 
 /**
