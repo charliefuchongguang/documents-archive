@@ -198,6 +198,28 @@ function initDatabase() {
         updated_at TEXT DEFAULT (datetime('now'))
       );
 
+      -- 差旅费报销工具：任务记录（按归档用户隔离）
+      CREATE TABLE IF NOT EXISTS reimburse_tasks (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        data TEXT NOT NULL,
+        generated_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_reimburse_tasks_user ON reimburse_tasks(user_id);
+
+      -- 差旅费报销 → 财务工作台成本流水映射（task_id 幂等，避免重复记账）
+      CREATE TABLE IF NOT EXISTS reimburse_records (
+        task_id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        flow_id TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        created_by TEXT,
+        created_by_name TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now'))
+      );
+
       CREATE TABLE IF NOT EXISTS mineru_tasks (
         id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
