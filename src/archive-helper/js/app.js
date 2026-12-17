@@ -60,7 +60,11 @@ function parseRoute() {
     return { path, name: 'admin-departments', params: {} };
   }
 
-  // 项目看板 / 财务工作台
+  // 项目看板详情（满铺页面）/ 项目看板 / 财务工作台
+  const boardDetailMatch = path.match(/^\/board\/([^/]+)$/);
+  if (boardDetailMatch) {
+    return { path, name: 'board-detail', params: { id: boardDetailMatch[1] } };
+  }
   if (path === '/board') {
     return { path, name: 'board', params: {} };
   }
@@ -69,6 +73,9 @@ function parseRoute() {
   }
   if (path === '/board-settings') {
     return { path, name: 'board-settings', params: {} };
+  }
+  if (path === '/tools/reimburse') {
+    return { path, name: 'tools-reimburse', params: {} };
   }
 
   // 工作台（显式入口）
@@ -289,6 +296,12 @@ const app = Vue.createApp({
           :current-user="currentUser"
           @open-settings="openSettings"
         />
+        <project-board-detail-page
+          v-else-if="currentPage === 'board-detail'"
+          :project-id="currentRoute.params.id"
+          :current-user="currentUser"
+          @open-settings="openSettings"
+        />
         <finance-workbench-page
           v-else-if="currentPage === 'finance'"
           :current-user="currentUser"
@@ -298,6 +311,9 @@ const app = Vue.createApp({
           v-else-if="currentPage === 'board-settings'"
           :current-user="currentUser"
           @open-settings="openSettings"
+        />
+        <tools-reimburse-page
+          v-else-if="currentPage === 'tools-reimburse'"
         />
       </app-shell>
 
@@ -397,8 +413,10 @@ app.component('app-shell', {
         'admin-users': '用户管理',
         'admin-departments': '地域部门配置',
         'board': '项目看板',
+        'board-detail': '项目看板详情',
         'finance': '财务工作台',
-        'board-settings': '看板配置'
+        'board-settings': '看板配置',
+        'tools-reimburse': '差旅费报销'
       };
       return map[name] || '档案归档助手';
     },
@@ -466,6 +484,10 @@ app.component('app-shell', {
                @click="go('#/admin-contracts')" @keydown.enter="go('#/admin-contracts')">合同</div>
           <div v-if="isAdmin" class="shell-nav-item" :class="{ 'is-active': navActive('admin-archives') }" role="button" tabindex="0"
                @click="go('#/admin-archives')" @keydown.enter="go('#/admin-archives')">归档记录</div>
+
+          <div class="shell-nav-group">常用工具</div>
+          <div class="shell-nav-item" :class="{ 'is-active': navActive('tools-reimburse') }" role="button" tabindex="0"
+               @click="go('#/tools/reimburse')" @keydown.enter="go('#/tools/reimburse')">差旅费报销</div>
 
           <div class="shell-nav-group">管理</div>
           <template v-if="isAdmin">
@@ -6594,10 +6616,7 @@ app.component('project-board-page', {
       stats: {},
       categoryCounts: {},
       departments: [],
-      filters: { category: '', company: '', departmentId: '', search: '' },
-      detailVisible: false,
-      detailLoading: false,
-      detail: null
+      filters: { category: '', company: '', departmentId: '', search: '' }
     };
   },
   computed: {
@@ -6668,17 +6687,9 @@ app.component('project-board-page', {
       });
       return parts.join(' · ') || '未提取';
     },
-    async openDetail(row) {
-      this.detailVisible = true;
-      this.detailLoading = true;
-      this.detail = null;
-      try {
-        this.detail = await API.getBoardProject(row.id);
-      } catch (error) {
-        ElMessage.error('加载项目详情失败: ' + error.message);
-        this.detailVisible = false;
-      }
-      this.detailLoading = false;
+    goDetail(row) {
+      if (!row || !row.id) return;
+      navigateTo('/board/' + encodeURIComponent(row.id));
     },
     fmtDate(v) {
       return v ? String(v).slice(0, 10) : '—';
@@ -6776,7 +6787,7 @@ app.component('project-board-page', {
           </el-table-column>
           <el-table-column label="项目名称" min-width="260">
             <template #default="{ row }">
-              <a href="javascript:;" @click="openDetail(row)" :style="{ color: row.isLegacy ? '#909399' : '#2563eb' }">{{ row.name }}</a>
+              <a href="javascript:;" @click="goDetail(row)" :style="{ color: row.isLegacy ? '#909399' : '#2563eb' }">{{ row.name }}</a>
               <el-tag v-if="row.isLegacy" size="small" type="info" style="margin-left:4px;">历史</el-tag>
             </template>
           </el-table-column>
@@ -6822,66 +6833,231 @@ app.component('project-board-page', {
           </el-table-column>
         </el-table>
 
-        <el-drawer v-model="detailVisible" title="项目看板详情" size="760px" destroy-on-close>
-          <div v-loading="detailLoading">
+      </div>
+    </div>
+  `
+});
+
+// ============================================
+// 常用工具：差旅费报销（同源 iframe 内嵌，复用归档登录态）
+// ============================================
+app.component('tools-reimburse-page', {
+  template: `
+    <div style="height: calc(100vh - 64px); width: 100%; display: flex; background: #f5f7fa;">
+      <iframe
+        src="/tools/reimburse/index.html"
+        title="差旅费报销"
+        style="flex: 1; width: 100%; height: 100%; border: 0; background: #fff;"
+      ></iframe>
+    </div>
+  `
+});
+
+// ============================================
+// 项目看板详情（满铺页面，只读）
+// ============================================
+app.component('project-board-detail-page', {
+  emits: ['open-settings'],
+  props: {
+    projectId: { type: String, required: true },
+    currentUser: { type: Object, default: null }
+  },
+  data() {
+    return {
+      loading: false,
+      detail: null
+    };
+  },
+  async mounted() {
+    await this.load();
+  },
+  methods: {
+    async load() {
+      if (!this.projectId) return;
+      this.loading = true;
+      this.detail = null;
+      try {
+        this.detail = await API.getBoardProject(this.projectId);
+      } catch (error) {
+        ElMessage.error('加载项目详情失败: ' + error.message);
+      }
+      this.loading = false;
+    },
+    goBack() {
+      navigateTo('/board');
+    },
+    goArchive() {
+      navigateTo('/project/' + encodeURIComponent(this.projectId));
+    },
+    fmtWan(cents) {
+      if (cents === null || cents === undefined) return '—';
+      const n = Number(cents);
+      if (!Number.isFinite(n)) return '—';
+      return (n / 1000000).toFixed(2);
+    },
+    nodeTitle(node) {
+      if (!node) return '';
+      if (node.done) return `${node.label}：${node.date || '已完成'}`;
+      if (node.watch) return `${node.label}：建议关注（预期 ${node.expectedDate || '—'}）`;
+      if (node.state === 'waiting') return `${node.label}：等待回款`;
+      if (node.state === 'current') return `${node.label}：当前节点`;
+      return `${node.label}：未完成`;
+    },
+    nodeSubText(n) {
+      if (n.done) return n.date || '已完成';
+      if (n.watch) return `预期 ${n.expectedDate || '—'} · 建议关注`;
+      if (n.expectedDate) return `预期 ${n.expectedDate}`;
+      if (n.state === 'waiting') return '等待回款';
+      if (n.state === 'current') return '当前节点';
+      return '—';
+    },
+    flowStatusText(row) {
+      if (row.isReversed) return '已冲正';
+      if (row.isReversal) return '冲正条目';
+      return '正常';
+    }
+  },
+  template: `
+    <div class="page-container">
+      <div class="page-head" style="align-items:flex-start;">
+        <div style="min-width:0;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <el-button text @click="goBack">← 返回项目看板</el-button>
             <template v-if="detail && detail.project">
-              <div style="margin-bottom:12px;">
-                <span style="font-family:monospace; color:#909399;">{{ detail.project.projectNo }}</span>
-                <b style="margin-left:8px;">{{ detail.project.name }}</b>
-                <el-tag size="small" effect="plain" style="margin-left:6px;">{{ detail.project.categoryName }}</el-tag>
-                <el-tag size="small" type="info" style="margin-left:4px;">{{ detail.project.companyLabel }}</el-tag>
-              </div>
-
-              <div v-if="detail.project.templateAvailable" style="display:flex; gap:6px; overflow-x:auto; padding:10px 0; border-top:1px solid #ebeef5; border-bottom:1px solid #ebeef5; margin-bottom:12px;">
-                <div v-for="n in detail.nodes" :key="n.key" :title="nodeTitle(n)" style="flex:1; min-width:92px; text-align:center;">
-                  <div :style="{ width:'18px', height:'18px', borderRadius:'50%', margin:'0 auto 4px', border: n.done ? '2px solid #67c23a' : (n.state === 'current' ? '2px solid #e6a23c' : (n.state === 'waiting' ? '2px dashed #409eff' : '2px solid #dcdfe6')), background: n.done ? '#67c23a' : '#fff', color:'#fff', fontSize:'11px', lineHeight:'14px' }">{{ n.done ? '✓' : '' }}</div>
-                  <div style="font-size:12px;" :style="{ color: n.done ? '#606266' : (n.watch ? '#e6a23c' : (n.state === 'todo' ? '#c0c4cc' : '#e6a23c')) }">{{ n.label }}</div>
-                  <div style="font-size:11px;" :style="{ color: n.watch ? '#e6a23c' : '#909399' }">{{ nodeSubText(n) }}</div>
-                </div>
-              </div>
-              <div v-else style="padding:10px 0; color:#909399; border-top:1px solid #ebeef5; border-bottom:1px solid #ebeef5; margin-bottom:12px;">{{ detail.project.categoryName }}节点模板待业务确认，暂不计算进度</div>
-
-              <h4 style="margin:12px 0 6px; font-size:13px;">回款条款（来自项目归档合同 · 只读）</h4>
-              <div v-if="detail.paymentTerms" style="font-size:12px; line-height:1.9; color:#606266;">
-                <div>向谁收费：{{ detail.paymentTerms.feePayer || '—' }} ｜ 费率/打折：{{ detail.paymentTerms.feeRate || '—' }} ｜ 估算：{{ detail.paymentTerms.isEstimated ? '是' : '否' }}</div>
-                <div v-for="b in detail.paymentTerms.batches" :key="b.index">第 {{ b.index }} 期：{{ b.ratio != null ? b.ratio + '%' : '—' }} · {{ b.amount != null ? b.amount + ' 万' : '—' }} {{ b.note ? '（' + b.note + '）' : '' }}</div>
-                <div v-if="detail.paymentTerms.totalWan != null">合计：{{ detail.paymentTerms.totalWan }} 万元</div>
-              </div>
-              <div v-else style="font-size:12px; color:#909399;">未提取到回款条款（请在项目归档合同提取或复核页填写）</div>
-
-              <h4 style="margin:14px 0 6px; font-size:13px;">财务数据（财务工作台流水汇总 · 只读）</h4>
-              <div style="display:flex; gap:16px; font-size:12px; color:#606266; line-height:1.9; flex-wrap:wrap;">
-                <div>已开票（收入）：<b>{{ fmtWan(detail.finance.summary.income.invoiceCents) }}</b> 万 ｜ 已到账（收入）：<b>{{ fmtWan(detail.finance.summary.income.receiptCents) }}</b> 万</div>
-                <div>已发生成本：<b>{{ fmtWan(detail.finance.summary.cost.costCents) }}</b> 万</div>
-                <div>保证金已收待退：<b>{{ fmtWan(detail.finance.summary.deposit.pendingCents) }}</b> 万（已收 {{ fmtWan(detail.finance.summary.deposit.receivedCents) }} / 已退 {{ fmtWan(detail.finance.summary.deposit.refundedCents) }}，不进收入与成本）</div>
-                <div>共 {{ detail.finance.summary.flowCount }} 笔流水</div>
-              </div>
-              <el-table v-if="detail.finance.flows && detail.finance.flows.length" :data="detail.finance.flows" size="small" style="width:100%; margin-top:8px;">
-                <el-table-column label="发生日期" width="100"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
-                <el-table-column label="类型" width="66"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
-                <el-table-column label="费用类别" width="86"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
-                <el-table-column label="金额(万)" width="90" align="right"><template #default="{ row }">{{ row.amountWan.toFixed(2) }}</template></el-table-column>
-                <el-table-column label="备注" min-width="120" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
-                <el-table-column label="状态" width="80"><template #default="{ row }">{{ row.isReversed ? '已冲正' : (row.isReversal ? '冲正条目' : '正常') }}</template></el-table-column>
-              </el-table>
-
-              <h4 style="margin:14px 0 6px; font-size:13px;">归档完整度</h4>
-              <div v-if="detail.completeness" style="font-size:12px; color:#606266;">
-                {{ detail.completeness.have }} / {{ detail.completeness.total }} 项
-                <span v-if="detail.completeness.missing && detail.completeness.missing.length" style="color:#909399;">（缺：{{ detail.completeness.missing.join('、') }}）</span>
-              </div>
-              <div v-else style="font-size:12px; color:#909399;">—</div>
-
-              <h4 style="margin:14px 0 6px; font-size:13px;">项目主数据（来自归档 · 只读）</h4>
-              <div style="font-size:12px; color:#606266; line-height:1.9;">
-                <div>项目编号：{{ detail.master.projectNo || '—' }} ｜ 类别：{{ detail.master.categoryName }} ｜ 公司：{{ detail.master.companyName }}</div>
-                <div>地域：{{ detail.master.region || '—' }} ｜ 归属部门：{{ detail.master.departmentName }}</div>
-                <div>业主/委托单位：{{ detail.master.clientUnit || '—' }} ｜ 项目负责人：{{ detail.master.projectManager || '—' }} ｜ 技术负责人：{{ detail.master.techManager || '—' }}</div>
-                <div>总投资：{{ detail.master.totalInvestment || '—' }} 万元 ｜ 合同金额：{{ detail.master.contractAmount || '—' }} 万元 ｜ 委托金额：{{ detail.master.entrustAmount || '—' }} 万元</div>
-              </div>
+              <span style="font-family:monospace; color:#909399;">{{ detail.project.projectNo }}</span>
+              <span class="head-title" style="font-size:18px;">{{ detail.project.name }}</span>
+              <el-tag size="small" effect="plain">{{ detail.project.categoryName }}</el-tag>
+              <el-tag size="small" type="info">{{ detail.project.companyLabel }}</el-tag>
+              <el-tag v-if="detail.project.isLegacy" size="small" type="info">历史项目</el-tag>
             </template>
           </div>
-        </el-drawer>
+          <div class="cl-subtitle" style="margin-top:6px; margin-left:74px;">项目看板详情 · 全部只读（主数据改回归档；财务数据在财务工作台录入）</div>
+        </div>
+        <div class="head-actions" v-if="detail && detail.project">
+          <el-button @click="goArchive">查看归档项目</el-button>
+        </div>
+      </div>
+
+      <div style="padding: 20px;" v-loading="loading">
+        <template v-if="detail && detail.project">
+          <!-- 节点条 -->
+          <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; margin-bottom:16px; background:#fff;">
+            <div style="font-size:13px; font-weight:600; margin-bottom:10px;">进度节点 <span style="font-weight:400; font-size:12px; color:#909399;">来自归档材料推导 · 只读</span></div>
+            <div v-if="detail.project.templateAvailable" style="display:flex; gap:8px; overflow-x:auto; padding:8px 0;">
+              <div v-for="n in detail.nodes" :key="n.key" :title="nodeTitle(n)" style="flex:1; min-width:110px; text-align:center;">
+                <div :style="{ width:'22px', height:'22px', borderRadius:'50%', margin:'0 auto 6px', border: n.done ? '2px solid #67c23a' : (n.watch ? '2px solid #e6a23c' : (n.state === 'current' ? '2px solid #e6a23c' : (n.state === 'waiting' ? '2px dashed #409eff' : '2px solid #dcdfe6'))), background: n.done ? '#67c23a' : '#fff', color:'#fff', fontSize:'12px', lineHeight:'18px' }">{{ n.done ? '✓' : '' }}</div>
+                <div style="font-size:13px;" :style="{ color: n.done ? '#303133' : (n.watch ? '#e6a23c' : (n.state === 'todo' ? '#c0c4cc' : '#606266')) }">{{ n.label }}</div>
+                <div style="font-size:11px; margin-top:2px;" :style="{ color: n.watch ? '#e6a23c' : '#909399' }">{{ nodeSubText(n) }}</div>
+                <div v-if="n.owner" style="font-size:11px; color:#909399;">{{ n.owner }}</div>
+              </div>
+            </div>
+            <div v-else style="color:#909399; font-size:13px; padding:8px 0;">{{ detail.project.categoryName }}节点模板待业务确认，暂不计算进度</div>
+          </div>
+
+          <!-- 两栏布局：主区 + 右侧主数据 -->
+          <div style="display:grid; grid-template-columns: minmax(0, 1fr) 320px; gap:16px; align-items:start;">
+            <div style="display:flex; flex-direction:column; gap:16px; min-width:0;">
+              <!-- 回款条款 -->
+              <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
+                <div style="font-size:13px; font-weight:600; margin-bottom:10px;">回款条款 <span style="font-weight:400; font-size:12px; color:#909399;">来自项目归档合同提取 · 只读</span></div>
+                <div v-if="detail.paymentTerms" style="font-size:13px; line-height:2; color:#606266;">
+                  <div style="display:flex; gap:24px; flex-wrap:wrap;">
+                    <span>向谁收费：<b>{{ detail.paymentTerms.feePayer || '—' }}</b></span>
+                    <span>费率 / 打折：<b>{{ detail.paymentTerms.feeRate || '—' }}</b></span>
+                    <span>估算标记：<el-tag v-if="detail.paymentTerms.isEstimated" size="small" type="warning">估算</el-tag><span v-else>否</span></span>
+                  </div>
+                  <div style="display:flex; gap:12px; margin-top:10px; flex-wrap:wrap;">
+                    <div v-for="b in detail.paymentTerms.batches" :key="b.index" style="flex:1; min-width:150px; border:1px solid #ebeef5; border-radius:4px; padding:10px 12px; background:#fafafa;">
+                      <div style="font-size:12px; color:#909399;">第 {{ b.index }} 期</div>
+                      <div style="font-size:16px; color:#303133; font-family:monospace;">{{ b.amount != null ? b.amount + ' 万' : '—' }}</div>
+                      <div style="font-size:12px; color:#909399;">{{ b.ratio != null ? b.ratio + '%' : '—' }}{{ b.note ? ' · ' + b.note : '' }}</div>
+                    </div>
+                  </div>
+                  <div v-if="detail.paymentTerms.totalWan != null" style="margin-top:8px; font-size:12px; color:#909399;">合计：{{ detail.paymentTerms.totalWan }} 万元</div>
+                </div>
+                <div v-else style="font-size:13px; color:#909399;">未提取到回款条款（项目归档上传合同后自动提取，或在复核页填写）</div>
+              </div>
+
+              <!-- 财务数据 -->
+              <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
+                <div style="font-size:13px; font-weight:600; margin-bottom:10px;">财务数据 <span style="font-weight:400; font-size:12px; color:#909399;">财务工作台流水汇总 · 只读</span></div>
+                <div style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; margin-bottom:12px;">
+                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
+                    <div style="font-size:12px; color:#909399;">收入 · 开票（万元）</div>
+                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.finance.summary.income.invoiceCents) }}</div>
+                  </div>
+                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
+                    <div style="font-size:12px; color:#909399;">收入 · 到账（万元）</div>
+                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.finance.summary.income.receiptCents) }}</div>
+                  </div>
+                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
+                    <div style="font-size:12px; color:#909399;">已发生成本（万元）</div>
+                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.finance.summary.cost.costCents) }}</div>
+                  </div>
+                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
+                    <div style="font-size:12px; color:#909399;">应收 / 未到账（万元）</div>
+                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.project.finance.receivableCents) }} / {{ fmtWan(detail.project.finance.unreceivedCents) }}</div>
+                  </div>
+                </div>
+                <div style="border:1px dashed #dcdfe6; border-radius:4px; padding:10px 12px; background:#fafafa; font-size:12px; color:#606266; margin-bottom:12px;">
+                  保证金 · 代收代付 · 单列不进收入与成本：已收 <b>{{ fmtWan(detail.finance.summary.deposit.receivedCents) }}</b> 万 ｜ 已退 <b>{{ fmtWan(detail.finance.summary.deposit.refundedCents) }}</b> 万 ｜ 已收待退 <b>{{ fmtWan(detail.finance.summary.deposit.pendingCents) }}</b> 万
+                </div>
+                <div style="font-size:12px; color:#909399; margin-bottom:8px;">共 {{ detail.finance.summary.flowCount }} 笔流水<span v-if="detail.finance.summary.lastOccurDate"> · 最近 {{ detail.finance.summary.lastOccurDate }}</span></div>
+                <el-table v-if="detail.finance.flows && detail.finance.flows.length" :data="detail.finance.flows" size="small" stripe style="width:100%;">
+                  <el-table-column label="发生日期" width="110"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
+                  <el-table-column label="类型" width="70"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
+                  <el-table-column label="费用类别" width="90"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
+                  <el-table-column label="金额（万）" width="100" align="right"><template #default="{ row }">{{ row.amountWan.toFixed(2) }}</template></el-table-column>
+                  <el-table-column label="备注" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
+                  <el-table-column label="录入人" width="90"><template #default="{ row }">{{ row.createdByName || '—' }}</template></el-table-column>
+                  <el-table-column label="状态" width="90"><template #default="{ row }">{{ flowStatusText(row) }}</template></el-table-column>
+                </el-table>
+                <div v-else style="font-size:12px; color:#909399;">暂无流水</div>
+              </div>
+
+              <!-- 归档完整度 -->
+              <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
+                <div style="font-size:13px; font-weight:600; margin-bottom:10px;">归档完整度 <span style="font-weight:400; font-size:12px; color:#909399;">来自归档系统 · 只读</span></div>
+                <template v-if="detail.completeness">
+                  <div style="display:flex; align-items:center; gap:12px; font-size:13px; color:#606266;">
+                    <el-progress :percentage="detail.completeness.total ? Math.round(detail.completeness.have / detail.completeness.total * 100) : 0" :stroke-width="10" style="width:220px;" />
+                    <span style="font-family:monospace;">{{ detail.completeness.have }} / {{ detail.completeness.total }} 项</span>
+                  </div>
+                  <div v-if="detail.completeness.missing && detail.completeness.missing.length" style="font-size:12px; color:#909399; margin-top:8px; line-height:1.8;">
+                    缺：{{ detail.completeness.missing.join('、') }}
+                  </div>
+                </template>
+                <div v-else style="font-size:12px; color:#909399;">—</div>
+              </div>
+            </div>
+
+            <!-- 项目主数据 -->
+            <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
+              <div style="font-size:13px; font-weight:600; margin-bottom:10px;">项目主数据 <span style="font-weight:400; font-size:12px; color:#909399;">来自归档 · 只读</span></div>
+              <div style="font-size:13px; color:#606266; line-height:2.1;">
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">项目编号</span><span style="font-family:monospace;">{{ detail.master.projectNo || '—' }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">项目类别</span><span>{{ detail.master.categoryName }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">所属公司</span><span>{{ detail.master.companyName || '—' }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">地域</span><span>{{ detail.master.region || '—' }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">归属部门</span><span>{{ detail.master.departmentName }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">业主 / 委托单位</span><span style="text-align:right;">{{ detail.master.clientUnit || '—' }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">项目负责人</span><span>{{ detail.master.projectManager || '—' }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">技术负责人</span><span>{{ detail.master.techManager || '—' }}</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">总投资</span><span>{{ detail.master.totalInvestment || '—' }} 万元</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">合同金额</span><span>{{ detail.master.contractAmount || '—' }} 万元</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">委托金额</span><span>{{ detail.master.entrustAmount || '—' }} 万元</span></div>
+                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">归档状态</span><span>{{ detail.master.archiveStatus }}</span></div>
+              </div>
+              <div style="margin-top:12px; padding-top:10px; border-top:1px dashed #ebeef5; font-size:12px; color:#909399; line-height:1.8;">
+                部门由「地域/分类→部门」规则自动映射；改数据请回到归档项目或财务工作台。
+              </div>
+            </div>
+          </div>
+        </template>
+        <div v-else-if="!loading" style="text-align:center; color:#909399; padding:60px 0;">
+          未找到项目或无权访问
+          <div style="margin-top:12px;"><el-button @click="goBack">返回项目看板</el-button></div>
+        </div>
       </div>
     </div>
   `
