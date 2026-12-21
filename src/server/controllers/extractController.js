@@ -1,9 +1,9 @@
 /**
  * 信息提取控制器 - 处理 AI 信息提取相关逻辑
- * - 代理 DeepSeek 提取
+ * - 代理阿里百炼（通义千问）模型提取
  * - 自动保存提取结果到 files 表的 extracted_data 字段（累加合并）
  */
-const deepseekService = require('../services/deepseek');
+const bailianService = require('../services/bailian');
 const dao = require('../database/dao');
 const projectExtractLog = require('../utils/projectExtractLog');
 const {
@@ -15,7 +15,7 @@ const {
 module.exports = {
   /**
    * POST /api/extract
-   * 代理 DeepSeek 信息提取，可选自动保存到文件记录
+   * 代理阿里百炼模型信息提取，可选自动保存到文件记录
    * Body: {
    *   prompt: string,
    *   options?: { model?: string, jsonMode?: boolean },
@@ -29,8 +29,8 @@ module.exports = {
         return res.status(400).json({ error: '缺少 prompt 参数' });
       }
 
-      // 调用 DeepSeek 获取提取结果
-      const result = await deepseekService.callDeepSeek(prompt, options);
+      // 调用阿里百炼模型获取提取结果
+      const result = await bailianService.callModel(prompt, options);
 
       // 如果提供了 fileId，自动保存/累加提取结果到 extracted_data
       if (fileId && result && typeof result === 'object') {

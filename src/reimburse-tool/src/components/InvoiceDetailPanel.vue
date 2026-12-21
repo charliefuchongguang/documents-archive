@@ -149,7 +149,7 @@ const isAccommodation = computed(() =>
 .section-label {
   font-size: 13px;
   font-weight: 600;
-  color: #606266;
+  color: #454c55;
   margin-bottom: 8px;
   display: block;
 }
@@ -169,11 +169,11 @@ const isAccommodation = computed(() =>
   align-items: center;
   gap: 4px;
   font-size: 13px;
-  color: #606266;
+  color: #454c55;
 }
 
 .text-muted {
-  color: #909399;
+  color: #666e7a;
   font-style: italic;
 }
 
@@ -197,21 +197,21 @@ const isAccommodation = computed(() =>
 }
 
 .issue-msg {
-  color: #606266;
+  color: #454c55;
 }
 
 .issue-error {
   background: #fef0f0;
-  border-left: 3px solid #f56c6c;
+  border-left: 3px solid #c0392b;
 }
 
 .issue-warn {
-  background: #fdf6ec;
+  background: #fbf3e6;
   border-left: 3px solid #e6a23c;
 }
 
 .issue-info {
   background: #f0f6ff;
-  border-left: 3px solid #409eff;
+  border-left: 3px solid #2B7AF6;
 }
 </style>

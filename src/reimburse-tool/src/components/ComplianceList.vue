@@ -6,9 +6,16 @@
       <el-badge :value="totalIssues" :type="hasError ? 'danger' : 'warning'" />
     </div>
 
-    <div v-if="allIssues.length === 0" class="empty-issues">
-      <el-icon :size="32" color="#67c23a"><CircleCheckFilled /></el-icon>
-      <span>全部合规，无问题</span>
+    <div v-if="allIssues.length === 0" class="empty-issues" :class="{ 'is-no-invoices': !hasInvoices }">
+      <template v-if="hasInvoices">
+        <el-icon :size="32" color="#67c23a"><CircleCheckFilled /></el-icon>
+        <span>全部合规，无问题</span>
+      </template>
+      <template v-else>
+        <el-icon :size="32" color="#9aa1ab"><Document /></el-icon>
+        <span>尚未识别到票据</span>
+        <span class="empty-hint">请返回上一步选择发票文件夹，或点击「手动添加」录入票据</span>
+      </template>
     </div>
 
     <div v-else class="issues-scroll">
@@ -30,7 +37,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { WarningFilled, CircleCheckFilled } from '@element-plus/icons-vue'
+import { WarningFilled, CircleCheckFilled, Document } from '@element-plus/icons-vue'
 
 const props = defineProps({
   invoiceIssues: {
@@ -40,6 +47,10 @@ const props = defineProps({
   globalIssues: {
     type: Array,
     default: () => []
+  },
+  hasInvoices: {
+    type: Boolean,
+    default: true
   }
 })
 
@@ -89,14 +100,14 @@ function handleClick(issue) {
   align-items: center;
   gap: 6px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid #e7e9ee;
   flex-shrink: 0;
 }
 
 .list-title {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   flex: 1;
 }
 
@@ -109,6 +120,18 @@ function handleClick(issue) {
   padding: 40px 0;
   color: #67c23a;
   font-size: 13px;
+}
+
+.empty-issues.is-no-invoices {
+  color: #666e7a;
+}
+
+.empty-hint {
+  max-width: 210px;
+  font-size: 12px;
+  color: #9aa1ab;
+  line-height: 1.6;
+  text-align: center;
 }
 
 .issues-scroll {
@@ -130,11 +153,11 @@ function handleClick(issue) {
 }
 
 .compliance-item:hover {
-  background-color: #f5f7fa;
+  background-color: #f6f7f9;
 }
 
 .severity-error {
-  border-left-color: #f56c6c;
+  border-left-color: #c0392b;
   background-color: #fef0f0;
 }
 
@@ -144,7 +167,7 @@ function handleClick(issue) {
 
 .severity-warn {
   border-left-color: #e6a23c;
-  background-color: #fdf6ec;
+  background-color: #fbf3e6;
 }
 
 .severity-warn:hover {
@@ -152,7 +175,7 @@ function handleClick(issue) {
 }
 
 .severity-info {
-  border-left-color: #409eff;
+  border-left-color: #2B7AF6;
   background-color: #f0f6ff;
 }
 
@@ -168,7 +191,7 @@ function handleClick(issue) {
 
 .item-msg {
   font-size: 13px;
-  color: #606266;
+  color: #454c55;
   line-height: 1.5;
   word-break: break-all;
 }

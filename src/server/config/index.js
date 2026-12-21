@@ -52,10 +52,18 @@ module.exports = {
   port: process.env.PORT || 3000,
   jwtSecret: process.env.JWT_SECRET || 'default-secret',
 
-  // DeepSeek API
-  deepseek: {
-    apiKey: process.env.DEEPSEEK_API_KEY || '',
-    baseUrl: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+  // 阿里云百炼（DashScope OpenAI 兼容模式）
+  bailian: {
+    apiKey: String(process.env.BAILIAN_API_KEY || process.env.DASHSCOPE_API_KEY || '').trim(),
+    baseUrl: String(
+      process.env.BAILIAN_BASE_URL
+      || process.env.DASHSCOPE_BASE_URL
+      || 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+    ).trim().replace(/\/+$/, ''),
+    model: String(process.env.BAILIAN_MODEL || process.env.DASHSCOPE_MODEL || 'deepseek-v4.1-flash-1214').trim(),
+    visionModel: String(
+      process.env.BAILIAN_VISION_MODEL || process.env.DASHSCOPE_VISION_MODEL || 'qwen4-max'
+    ).trim(),
   },
 
   // MineRU 异步任务 API（对齐 hegui mineru：POST/GET /tasks，替换原 file_parse）

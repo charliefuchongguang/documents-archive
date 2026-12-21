@@ -3,16 +3,15 @@
  * - /me、/projects：复用归档用户与归档项目列表
  * - /tasks：报销任务记录（按归档用户隔离）
  * - /records：报销完成 → 写入财务工作台成本流水（差旅费，task_id 幂等）
- * - /ai/chat：DeepSeek 代理（使用归档服务端统一 Key）
+ * - /ai/chat：阿里百炼（通义千问）代理（使用归档服务端统一 Key）
  */
 const express = require('express');
-const fetch = require('node-fetch');
 const router = express.Router();
 const { getDatabase } = require('../database/init');
 const userMgmtDao = require('../database/userMgmtDao');
 const dao = require('../database/dao');
 const financeService = require('../services/financeService');
-const config = require('../config');
+const bailianService = require('../services/bailian');
 
 function getDb() {
   const db = getDatabase();
@@ -214,37 +213,8 @@ router.post('/records', (req, res) => {
   }
 });
 
-/* ============ AI 代理（DeepSeek，使用归档服务端统一 Key） ============ */
+/* ============ AI 代理（阿里百炼，使用归档服务端统一 Key） ============ */
 const REQUEST_TIMEOUT = 60000;
-
-async function callLlm({ baseUrl, apiKey, model, messages, maxTokens = 2048, temperature = 0.1 }) {
-  const url = `${String(baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '')}/v1/chat/completions`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, stream: false }),
-    timeout: REQUEST_TIMEOUT
-  });
-  const text = await response.text();
-  let data = null;
-  try { data = JSON.parse(text); } catch { data = null; }
-  if (!response.ok) {
-    const msg = (data && data.error && data.error.message) || `大模型请求失败（${response.status}）`;
-    const err = new Error(msg);
-    err.status = response.status;
-    throw err;
-  }
-  const content = data?.choices?.[0]?.message?.content;
-  if (!content) {
-    const err = new Error('AI 返回内容为空，请重试。');
-    err.status = 502;
-    throw err;
-  }
-  return String(content).trim();
-}
 
 router.post('/ai/chat', async (req, res) => {
   try {
@@ -252,18 +222,16 @@ router.post('/ai/chat', async (req, res) => {
     if (!Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ message: '缺少对话消息。' });
     }
-    const apiKey = config.deepseek.apiKey || '';
-    if (!apiKey) {
-      return res.status(400).json({ message: '服务端尚未配置大模型 API Key。' });
-    }
-    const baseUrl = config.deepseek.baseUrl || 'https://api.deepseek.com';
-    const model = req.body?.model || 'deepseek-chat';
-    const maxTokens = req.body?.maxTokens || 2048;
-    const temperature = req.body?.temperature ?? 0.1;
-    const content = await callLlm({ baseUrl, apiKey, model, messages, maxTokens, temperature });
+    const content = await bailianService.chatMessages(messages, {
+      model: req.body?.model,
+      maxTokens: req.body?.maxTokens || 2048,
+      temperature: req.body?.temperature !== undefined ? req.body.temperature : 0.1,
+      timeout: REQUEST_TIMEOUT
+    });
     res.json({ content });
   } catch (error) {
-    const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 502;
+    // 不将上游 401 透传为 HTTP 401，避免前端误判登录过期
+    const status = error.status === 400 ? 400 : 502;
     res.status(status).json({ message: error.message || '大模型请求失败。' });
   }
 });

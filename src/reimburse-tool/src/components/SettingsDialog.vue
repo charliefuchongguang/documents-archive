@@ -64,7 +64,7 @@ function saveSettings() {
 .section-title {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 12px;
 }
 
@@ -82,10 +82,10 @@ function saveSettings() {
 
 .tip-text {
   font-size: 12px;
-  color: #909399;
+  color: #666e7a;
   line-height: 1.6;
   padding: 8px 0;
-  border-top: 1px solid #ebeef5;
+  border-top: 1px solid #e7e9ee;
   margin-bottom: 12px;
 }
 

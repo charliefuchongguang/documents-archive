@@ -2,7 +2,7 @@
  * 合同台账 AI 提取：从合同文档提取基础信息 + 回款条款
  * 用途：合同台账上传合同后回填表单；与项目归档侧提取互相独立
  */
-const deepseekService = require('./deepseek');
+const bailianService = require('./bailian');
 
 const MAX_CONTENT_CHARS = 60000;
 
@@ -74,7 +74,7 @@ function normalizeResult(raw) {
 async function extractFromMarkdown(markdown) {
   const content = String(markdown || '').slice(0, MAX_CONTENT_CHARS);
   if (!content.trim()) throw new Error('合同文档解析内容为空，无法提取');
-  const raw = await deepseekService.callDeepSeek(buildPrompt(content), { jsonMode: true });
+  const raw = await bailianService.callModel(buildPrompt(content), { jsonMode: true });
   return normalizeResult(raw);
 }
 

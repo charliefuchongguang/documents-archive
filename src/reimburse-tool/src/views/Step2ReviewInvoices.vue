@@ -115,6 +115,13 @@
               <span :title="statusLabel(row.status)">{{ statusIcon(row.status) }}</span>
             </template>
           </el-table-column>
+          <template #empty>
+            <div class="invoice-empty">
+              <div class="invoice-empty-title">尚无票据</div>
+              <div class="invoice-empty-desc">请返回上一步选择发票文件夹，或点击「手动添加」录入票据</div>
+              <el-button size="small" @click="emit('go-prev')">返回上一步</el-button>
+            </div>
+          </template>
         </el-table>
       </div>
 
@@ -123,6 +130,7 @@
         <ComplianceList
           :invoice-issues="flatInvoiceIssues"
           :global-issues="sessionStore.globalIssues"
+          :has-invoices="sessionStore.invoices.length > 0"
           @locate-invoice="locateInvoice"
         />
       </div>
@@ -146,7 +154,7 @@ import { CATEGORIES } from '../utils/constants'
 import { parsePdf, renderPdfPageToImage } from '../services/pdfParser'
 import { parseInvoiceXml } from '../services/xmlParser'
 import { parseOfd } from '../services/ofdParser'
-import { recognizeInvoice, recognizeInvoiceByVision } from '../services/deepseekClient'
+import { recognizeInvoice, recognizeInvoiceByVision } from '../services/aiClient'
 import { classifyAll, classifyTaxiType } from '../services/classifier'
 import { checkTransportChain } from '../services/transportChecker'
 import { runComplianceCheck } from '../services/compliance'
@@ -154,6 +162,7 @@ import InvoiceDetailPanel from '../components/InvoiceDetailPanel.vue'
 import ComplianceList from '../components/ComplianceList.vue'
 import ManualAddDialog from '../components/ManualAddDialog.vue'
 
+const emit = defineEmits(['go-prev'])
 const sessionStore = useSessionStore()
 const historyStore = useHistoryStore()
 
@@ -619,12 +628,12 @@ defineExpose({ hasUnresolvedIssues, getUnresolvedCount })
 
 .progress-text {
   font-size: 13px;
-  color: #606266;
+  color: #454c55;
   margin-top: 6px;
 }
 
 .current-file {
-  color: #409eff;
+  color: #2B7AF6;
   font-weight: 500;
 }
 
@@ -635,14 +644,14 @@ defineExpose({ hasUnresolvedIssues, getUnresolvedCount })
   gap: 16px;
   padding: 8px 12px;
   margin-bottom: 12px;
-  background: #f5f7fa;
+  background: #f6f7f9;
   border-radius: 6px;
   font-size: 13px;
-  color: #606266;
+  color: #454c55;
 }
 
 .stat-error {
-  color: #f56c6c;
+  color: #c0392b;
   font-weight: 500;
 }
 
@@ -675,7 +684,7 @@ defineExpose({ hasUnresolvedIssues, getUnresolvedCount })
   flex: 3;
   min-width: 240px;
   max-width: 360px;
-  border: 1px solid #ebeef5;
+  border: 1px solid #e7e9ee;
   border-radius: 6px;
   padding: 12px;
   overflow: hidden;
@@ -691,22 +700,42 @@ defineExpose({ hasUnresolvedIssues, getUnresolvedCount })
 
 /* 文本样式 */
 .text-muted {
-  color: #c0c4cc;
+  color: #9aa1ab;
 }
 
 /* 高亮行 */
 :deep(.highlight-row) {
-  background-color: #ecf5ff !important;
+  background-color: #eaf1fe !important;
   animation: highlight-fade 3s ease-out;
 }
 
 @keyframes highlight-fade {
-  0% { background-color: #b3d8ff; }
+  0% { background-color: #cfe0fd; }
   100% { background-color: transparent; }
 }
 
 /* 表格 hover */
 :deep(.el-table__body tr:hover > td) {
-  background-color: #ecf5ff !important;
+  background-color: #eaf1fe !important;
+}
+
+/* 暂无票据空态 */
+.invoice-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 36px 12px;
+  color: #666e7a;
+  line-height: 1.6;
+}
+.invoice-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2329;
+}
+.invoice-empty-desc {
+  font-size: 12px;
+  color: #666e7a;
 }
 </style>

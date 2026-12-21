@@ -162,8 +162,7 @@ const TEMPLATE_DEFS = {
       }),
       item('start_approval', '批复（工可/初步设计/施工图审批）', 400, {
         docTypes: ['approval'],
-        keywords: ['批复', '启动条件', '工可批复', '初设批复', '施工图审批', '说明'],
-        required: true
+        keywords: ['批复', '启动条件', '工可批复', '初设批复', '施工图审批', '说明']
       }),
       item('archive_stats', '公司项目资料归档统计表', 430, {
         keywords: ['归档统计表', '资料归档统计']

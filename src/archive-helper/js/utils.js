@@ -143,6 +143,13 @@ window.Utils = {
    * batchSelectable: false 表示一键提取分类复选框永久禁用
    */
   DOC_TYPES: {
+    // 项目前期工作即可上传的材料放在最前面，方便前期先行归档
+    // 批复（工可/初步设计/施工图审批）作为前期材料，可选上传，不强制必传
+    approval: { label: '批复（工可/初步设计/施工图审批）', required: false, batchSelectable: false, storeOnly: true },
+    prequal_notice: { label: '资格预审公告', required: false, batchSelectable: false, storeOnly: true },
+    prequal_doc: { label: '资格预审文件', required: false, batchSelectable: false, storeOnly: true },
+    prequal_review: { label: '评审报告（资格预审）', required: false, batchSelectable: false, storeOnly: true },
+    other_attach: { label: '其它附件', required: false, batchSelectable: false, storeOnly: true },
     tender_notice: { label: '招标公告截图', required: true },
     tender_doc: { label: '招标文件', required: true },
     win_notice: { label: '中标通知书', required: true },
@@ -150,16 +157,9 @@ window.Utils = {
     // 2026-10-25: 履约评价、交接清单部分项目天然缺失，改为非必传
     evaluation: { label: '履约评价', required: false },
     contract: { label: '代理服务合同', required: true },
-    // 2026-08-27: 评标报告、交接清单 — 整类仅存（不转 MD、不提取），排在其它附件之前
+    // 2026-08-27: 评标报告、交接清单 — 整类仅存（不转 MD、不提取）
     bid_eval_report: { label: '评标报告', required: true, batchSelectable: false, storeOnly: true },
     handover_list: { label: '交接清单', required: false, batchSelectable: false, storeOnly: true },
-    // 2026-10-18: 招标项目固定文件夹结构引入的类型，整类仅存（不转 MD、不提取）
-    // 2026-12-09: 批复改为必传（工可/初步设计/施工图审批），确实没有的上传说明文件兜底
-    approval: { label: '批复（工可/初步设计/施工图审批）', required: true, batchSelectable: false, storeOnly: true },
-    prequal_notice: { label: '资格预审公告', required: false, batchSelectable: false, storeOnly: true },
-    prequal_doc: { label: '资格预审文件', required: false, batchSelectable: false, storeOnly: true },
-    prequal_review: { label: '评审报告（资格预审）', required: false, batchSelectable: false, storeOnly: true },
-    other_attach: { label: '其它附件', required: false, batchSelectable: false, storeOnly: true },
     ...COST_DOC_TYPES,
     // 咨询专属类型（仅用于编码→中文名映射；招标项目按分类过滤后不展示）
     ...CONSULT_ONLY_DOC_TYPES

@@ -302,7 +302,7 @@ function getDayTooltip(month, day) {
 .year-label {
   font-size: 20px;
   font-weight: 700;
-  color: #303133;
+  color: #1f2329;
   min-width: 80px;
   text-align: center;
 }
@@ -311,11 +311,11 @@ function getDayTooltip(month, day) {
   display: flex;
   gap: 20px;
   font-size: 14px;
-  color: #606266;
+  color: #454c55;
 }
 
 .stats strong {
-  color: #303133;
+  color: #1f2329;
   font-size: 18px;
   margin: 0 2px;
 }
@@ -329,7 +329,7 @@ function getDayTooltip(month, day) {
 
 .month-card {
   background: #fff;
-  border: 1px solid #ebeef5;
+  border: 1px solid #e7e9ee;
   border-radius: 8px;
   padding: 10px;
 }
@@ -337,7 +337,7 @@ function getDayTooltip(month, day) {
 .month-title {
   font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   text-align: center;
   margin-bottom: 6px;
 }
@@ -351,7 +351,7 @@ function getDayTooltip(month, day) {
 
 .weekday {
   font-size: 11px;
-  color: #909399;
+  color: #666e7a;
   font-weight: 500;
 }
 
@@ -368,7 +368,7 @@ function getDayTooltip(month, day) {
   justify-content: center;
   border-radius: 4px;
   font-size: 12px;
-  color: #606266;
+  color: #454c55;
   min-height: 28px;
   transition: background-color 0.2s;
 }
@@ -378,7 +378,7 @@ function getDayTooltip(month, day) {
 }
 
 .day-cell.is-weekend .day-num {
-  color: #c0c4cc;
+  color: #9aa1ab;
 }
 
 .day-num {
@@ -391,7 +391,7 @@ function getDayTooltip(month, day) {
 .legend-panel {
   width: 160px;
   flex-shrink: 0;
-  border-left: 1px solid #ebeef5;
+  border-left: 1px solid #e7e9ee;
   padding: 20px 16px;
   overflow-y: auto;
   background: #fafbfc;
@@ -400,10 +400,10 @@ function getDayTooltip(month, day) {
 .legend-title {
   font-size: 14px;
   font-weight: 700;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 16px;
   padding-bottom: 8px;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid #e7e9ee;
 }
 
 .legend-list {
@@ -428,13 +428,13 @@ function getDayTooltip(month, day) {
 }
 
 .legend-city {
-  color: #303133;
+  color: #1f2329;
   font-weight: 500;
   flex: 1;
 }
 
 .legend-days {
-  color: #909399;
+  color: #666e7a;
   font-size: 12px;
   flex-shrink: 0;
 }

@@ -17,7 +17,7 @@ const uploadContract = multer({
 // 合同搜索（关联选择器 / 父合同选择），全公司可搜只读摘要；须在 /:id 之前
 router.get('/search', requireAuth, contractController.searchContracts);
 
-// 上传合同并 AI 提取回款条款（MinerU 解析 → DeepSeek 提取），须在 /:id 之前
+// 上传合同并 AI 提取回款条款（MinerU 解析 → 阿里百炼模型提取），须在 /:id 之前
 router.post('/extract-clauses', requireAuth, uploadContract.single('file'), contractController.extractClauses);
 
 router.get('/', requireAuth, contractController.listContracts);

@@ -1,8 +1,18 @@
 <template>
   <div class="step1-container">
+    <!-- 兼容模式：通过浏览器选择文件夹（只读） -->
+    <input
+      ref="folderInputRef"
+      type="file"
+      webkitdirectory
+      multiple
+      hidden
+      @change="onFolderInputChange"
+    />
+
     <!-- 未选择文件夹：居中引导界面 -->
     <div v-if="!hasFolder" class="select-guide">
-      <el-icon class="folder-icon" :size="64" color="#409eff">
+      <el-icon class="folder-icon" :size="64" color="#2B7AF6">
         <Folder />
       </el-icon>
       <h2 class="guide-title">选择发票文件夹</h2>
@@ -20,7 +30,7 @@
       <!-- 功能说明区 -->
       <div class="features-section">
         <div class="features-title">
-          <el-icon :size="18" color="#409eff"><Star /></el-icon>
+          <el-icon :size="18" color="#2B7AF6"><Star /></el-icon>
           <span>这个工具能帮你做什么</span>
         </div>
         <div class="features-grid">
@@ -64,7 +74,7 @@
       <!-- 文件夹信息卡片 -->
       <el-card shadow="hover" class="folder-info-card">
         <div class="folder-info-header">
-          <el-icon :size="24" color="#409eff"><FolderOpened /></el-icon>
+          <el-icon :size="24" color="#2B7AF6"><FolderOpened /></el-icon>
           <span class="folder-name">{{ folderName }}</span>
           <el-button text type="primary" @click="selectFolder" :loading="scanning">
             重新选择
@@ -113,7 +123,7 @@
           <div class="stat-item">
             <div class="stat-value">{{ pairedCount }}</div>
             <div class="stat-label">
-              <el-icon :size="16" color="#409eff"><Connection /></el-icon>
+              <el-icon :size="16" color="#2B7AF6"><Connection /></el-icon>
               已配对
             </div>
           </div>
@@ -233,8 +243,10 @@ import {
   Calendar
 } from '@element-plus/icons-vue'
 import { useSessionStore } from '@/stores/session'
+import { createMemoryFileHandle } from '@/services/fileCompat'
 
 const sessionStore = useSessionStore()
+const folderInputRef = ref(null)
 
 // 首页功能说明
 const features = [
@@ -246,7 +258,7 @@ const features = [
   },
   {
     icon: FolderOpened,
-    color: '#409eff',
+    color: '#2B7AF6',
     title: '一键识别整个文件夹',
     desc: '选择发票所在的文件夹，自动识别每张发票的类型（PDF / XML / OFD）和发票内容。'
   },
@@ -264,7 +276,7 @@ const features = [
   },
   {
     icon: CircleCheck,
-    color: '#f56c6c',
+    color: '#c0392b',
     title: '财务制度自动纠错',
     desc: '普通发票检查是否有对应的 XML 格式发票；住宿费发票备注是否填写入住人、是否有对应水单；机票是否含乘机人信息等。'
   },
@@ -276,7 +288,7 @@ const features = [
   },
   {
     icon: EditPen,
-    color: '#409eff',
+    color: '#2B7AF6',
     title: '一键生成报销单',
     desc: '发票金额按类别自动填入报销单，自动填写大写金额，一键导出 Excel 报销单。'
   },
@@ -332,6 +344,14 @@ const paginatedFiles = computed(() => {
 
 // 选择文件夹
 async function selectFolder() {
+  // 兼容模式（HTTP 非安全上下文 / 不支持 File System Access API）：走浏览器文件夹选择（只读）
+  if (typeof window.showDirectoryPicker !== 'function') {
+    if (folderInputRef.value) {
+      folderInputRef.value.value = ''
+      folderInputRef.value.click()
+    }
+    return
+  }
   try {
     const dirHandle = await window.showDirectoryPicker()
     sessionStore.sourceDirHandle = dirHandle
@@ -385,6 +405,143 @@ async function selectFolder() {
     ElMessage.error('选择文件夹失败：' + e.message)
   } finally {
     scanning.value = false
+    sessionStore.busy = false
+  }
+}
+
+// ─── 兼容模式：从 <input webkitdirectory> 读取文件夹（只读、内存中解压 zip） ───
+const COMPAT_VALID_EXTS = ['.pdf', '.xml', '.ofd']
+
+function buildMemoryFileEntry(file, path) {
+  const lower = file.name.toLowerCase()
+  let type = 'xml'
+  if (lower.endsWith('.pdf')) type = 'pdf'
+  else if (lower.endsWith('.ofd')) type = 'ofd'
+  return {
+    name: file.name,
+    path,
+    type,
+    size: file.size,
+    fileHandle: createMemoryFileHandle(file),
+    pairedTo: null
+  }
+}
+
+async function onFolderInputChange(event) {
+  const rawFiles = Array.from(event.target.files || [])
+  if (rawFiles.length === 0) return
+  const firstRel = rawFiles[0].webkitRelativePath || rawFiles[0].name
+  const rootName = firstRel.includes('/') ? firstRel.split('/')[0] : '所选文件夹'
+  folderName.value = rootName
+  sessionStore.sourceDirHandle = { name: rootName }
+  scanning.value = true
+  sessionStore.busy = true
+  extracting.value = true
+  extractStatus.value = '正在扫描压缩包...'
+  extractErrors.value = []
+
+  const files = []
+  const existingPaths = new Set()
+  let zipCount = 0
+  let successZipCount = 0
+  let totalExtracted = 0
+  const failedZips = []
+
+  try {
+    for (const file of rawFiles) {
+      if (isJunkFileName(file.name)) continue
+      const relPath = (file.webkitRelativePath || file.name)
+      const pathParts = relPath.split('/')
+      const pathInFolder = pathParts.length > 1 ? pathParts.slice(1).join('/') : file.name
+      const lower = file.name.toLowerCase()
+
+      // 压缩包：在内存中解压出 PDF/XML/OFD
+      if (lower.endsWith('.zip')) {
+        zipCount += 1
+        try {
+          const arrayBuffer = await file.arrayBuffer()
+          const zip = await JSZip.loadAsync(arrayBuffer)
+          const gbkNames = extractGbkFileNames(arrayBuffer)
+          const entries = Object.entries(zip.files)
+          const dirPath = pathInFolder.includes('/') ? pathInFolder.slice(0, pathInFolder.lastIndexOf('/')) : ''
+          for (let idx = 0; idx < entries.length; idx += 1) {
+            const [, zipEntry] = entries[idx]
+            if (zipEntry.dir) continue
+            const decodedFilename = gbkNames[idx] || zipEntry.name
+            const rawName = decodedFilename.split('/').pop()
+            const dotIdx = rawName.lastIndexOf('.')
+            if (dotIdx < 0) continue
+            const ext = rawName.toLowerCase().slice(dotIdx)
+            if (!COMPAT_VALID_EXTS.includes(ext)) continue
+            if (decodedFilename.split('/').some(seg => seg === '__MACOSX' || seg.startsWith('.'))) continue
+            const baseName = sanitizeFileName(rawName, ext)
+            if (!baseName) continue
+            const content = await zipEntry.async('arraybuffer')
+            if (ext === '.pdf' && !hasPdfHeader(content)) continue
+            // 同名冲突：加 _1 _2 后缀
+            const dot = baseName.lastIndexOf('.')
+            const stem = dot > 0 ? baseName.slice(0, dot) : baseName
+            const extPart = dot > 0 ? baseName.slice(dot) : ''
+            let finalName = baseName
+            let counter = 1
+            while (existingPaths.has(dirPath ? `${dirPath}/${finalName}` : finalName)) {
+              finalName = `${stem}_${counter}${extPart}`
+              counter += 1
+            }
+            const mime = ext === '.pdf' ? 'application/pdf' : (ext === '.xml' ? 'application/xml' : 'application/octet-stream')
+            const extractedFile = new File([content], finalName, { type: mime })
+            const entryPath = dirPath ? `${dirPath}/${finalName}` : finalName
+            existingPaths.add(entryPath)
+            files.push(buildMemoryFileEntry(extractedFile, entryPath))
+            totalExtracted += 1
+          }
+          successZipCount += 1
+        } catch (e) {
+          console.warn(`解压压缩包 [${file.name}] 失败:`, e)
+          failedZips.push({ name: file.name, error: e.message || String(e) })
+        }
+        continue
+      }
+
+      // 普通发票文件
+      if (!COMPAT_VALID_EXTS.includes(lower.slice(lower.lastIndexOf('.')))) continue
+      if (NON_INVOICE_KEYWORDS.some(kw => file.name.includes(kw))) continue
+      if (existingPaths.has(pathInFolder)) continue
+      existingPaths.add(pathInFolder)
+      files.push(buildMemoryFileEntry(file, pathInFolder))
+    }
+
+    if (zipCount > 0) {
+      const failedCount = zipCount - successZipCount
+      extractErrors.value = failedZips
+      if (failedCount > 0) {
+        extractStatus.value = `解压完成：${successZipCount} 个成功，${failedCount} 个失败，共提取 ${totalExtracted} 个文件`
+      } else {
+        extractStatus.value = `已解压 ${zipCount} 个压缩包，共提取 ${totalExtracted} 个文件`
+      }
+    } else {
+      extractStatus.value = ''
+      extractErrors.value = []
+    }
+
+    pairFiles(files)
+    sessionStore.files = files
+    currentPage.value = 1
+    fileListExpanded.value = true
+
+    if (files.length === 0) {
+      ElMessage.warning('该文件夹中未找到 PDF、XML 或 OFD 文件')
+    } else {
+      const ofdPairedCount = files.filter(f => f.type === 'ofd' && f.pairedTo).length
+      let msg = `扫描完成，共发现 ${files.length} 个发票文件`
+      if (ofdPairedCount > 0) msg += `（含 ${ofdPairedCount} 个OFD配套文件）`
+      ElMessage.success(msg)
+    }
+  } catch (e) {
+    ElMessage.error('扫描文件夹失败：' + e.message)
+  } finally {
+    scanning.value = false
+    extracting.value = false
     sessionStore.busy = false
   }
 }
@@ -714,13 +871,13 @@ function formatSize(bytes) {
 .guide-title {
   font-size: 22px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 8px;
 }
 
 .guide-subtitle {
   font-size: 14px;
-  color: #909399;
+  color: #666e7a;
   margin-bottom: 32px;
 }
 
@@ -729,7 +886,7 @@ function formatSize(bytes) {
   width: 100%;
   margin-top: 56px;
   padding-top: 32px;
-  border-top: 1px dashed #e4e7ed;
+  border-top: 1px dashed #e7e9ee;
 }
 
 .features-title {
@@ -739,7 +896,7 @@ function formatSize(bytes) {
   gap: 8px;
   font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 20px;
 }
 
@@ -756,14 +913,14 @@ function formatSize(bytes) {
   gap: 12px;
   padding: 14px 16px 14px 18px;
   background: #fafbfc;
-  border: 1px solid #ebeef5;
+  border: 1px solid #e7e9ee;
   border-radius: 8px;
   transition: all 0.2s;
 }
 
 .feature-card:hover {
   background: #fff;
-  border-color: #c6e2ff;
+  border-color: #bed2fc;
   box-shadow: 0 2px 8px rgba(64, 158, 255, 0.08);
   transform: translateY(-1px);
 }
@@ -774,7 +931,7 @@ function formatSize(bytes) {
   right: 12px;
   font-size: 11px;
   font-weight: 700;
-  color: #c0c4cc;
+  color: #9aa1ab;
   letter-spacing: 0.5px;
 }
 
@@ -791,14 +948,14 @@ function formatSize(bytes) {
 .feature-title {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 4px;
 }
 
 .feature-desc {
   font-size: 12.5px;
   line-height: 1.6;
-  color: #606266;
+  color: #454c55;
 }
 
 @media (max-width: 720px) {
@@ -818,7 +975,7 @@ function formatSize(bytes) {
 }
 
 .planned-card {
-  background: linear-gradient(180deg, #fffaf2 0%, #fdf6ec 100%);
+  background: linear-gradient(180deg, #fffaf2 0%, #fbf3e6 100%);
   border: 1px dashed #e6a23c;
 }
 
@@ -863,7 +1020,7 @@ function formatSize(bytes) {
 .folder-name {
   font-size: 16px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   flex: 1;
 }
 
@@ -882,13 +1039,13 @@ function formatSize(bytes) {
 .stat-value {
   font-size: 28px;
   font-weight: 700;
-  color: #303133;
+  color: #1f2329;
   line-height: 1.2;
 }
 
 .stat-label {
   font-size: 13px;
-  color: #909399;
+  color: #666e7a;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -932,7 +1089,7 @@ function formatSize(bytes) {
 }
 
 .unpaired-text {
-  color: #c0c4cc;
+  color: #9aa1ab;
 }
 
 /* 解压状态提示 */
@@ -944,7 +1101,7 @@ function formatSize(bytes) {
   color: #e6a23c;
   margin-bottom: 12px;
   padding: 8px 12px;
-  background: #fdf6ec;
+  background: #fbf3e6;
   border-radius: 6px;
 }
 
@@ -962,7 +1119,7 @@ function formatSize(bytes) {
   padding-left: 18px;
   font-size: 12px;
   line-height: 1.8;
-  color: #606266;
+  color: #454c55;
 }
 
 .error-list li {

@@ -23,7 +23,7 @@
       <el-table-column label="项目" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">
           <span>{{ row.projectName || row.projectCode || '—' }}</span>
-          <span v-if="row.projectName && row.projectCode" style="color:#909399; margin-left:6px; font-size:12px;">{{ row.projectCode }}</span>
+          <span v-if="row.projectName && row.projectCode" style="color:#666e7a; margin-left:6px; font-size:12px;">{{ row.projectCode }}</span>
         </template>
       </el-table-column>
 
@@ -175,6 +175,7 @@ import { Document, Download, Delete, Edit } from '@element-plus/icons-vue'
 import { useHistoryStore } from '../stores/history'
 import { CATEGORIES } from '../utils/constants'
 import { generateExcel } from '../services/excelGenerator'
+import { saveBlob } from '../services/fileCompat'
 import { useSettingsStore } from '../stores/settings'
 
 const historyStore = useHistoryStore()
@@ -278,18 +279,15 @@ async function downloadExcel(task) {
       invoices: task.invoices
     })
 
-    // 使用 showSaveFilePicker 保存
-    const handle = await window.showSaveFilePicker({
-      suggestedName: task.excelFileName || '差旅费报销单.xlsx',
-      types: [{
-        description: 'Excel 文件',
-        accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] }
-      }]
+    // 保存 Excel：有 showSaveFilePicker 则另存为，否则直接下载（兼容模式）
+    const suggestedName = task.excelFileName || '差旅费报销单.xlsx'
+    const blob = new Blob([excelBuffer], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     })
-
-    const writable = await handle.createWritable()
-    await writable.write(excelBuffer)
-    await writable.close()
+    await saveBlob(blob, suggestedName, {
+      description: 'Excel 文件',
+      accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'] }
+    })
 
     ElMessage.success('报销单已下载')
   } catch (e) {
@@ -336,7 +334,7 @@ async function confirmDelete(task) {
 }
 
 .not-submitted {
-  color: #c0c4cc;
+  color: #9aa1ab;
   font-size: 12px;
 }
 
@@ -349,11 +347,11 @@ async function confirmDelete(task) {
 
 .edit-icon {
   font-size: 12px;
-  color: #c0c4cc;
+  color: #9aa1ab;
 }
 
 .submitted-cell:hover .edit-icon {
-  color: #409eff;
+  color: #2B7AF6;
 }
 
 /* 详情抽屉 */
@@ -364,7 +362,7 @@ async function confirmDelete(task) {
 .detail-section h4 {
   font-size: 14px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 12px;
   padding-bottom: 6px;
   border-bottom: 1px solid #f0f0f0;
@@ -381,26 +379,26 @@ async function confirmDelete(task) {
   justify-content: space-between;
   align-items: center;
   padding: 8px 12px;
-  background: #f5f7fa;
+  background: #f6f7f9;
   border-radius: 6px;
   font-size: 13px;
 }
 
 .summary-name {
-  color: #606266;
+  color: #454c55;
 }
 
 .summary-count {
-  color: #909399;
+  color: #666e7a;
   font-size: 12px;
 }
 
 .summary-amount {
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
 }
 
 .summary-total {
-  background: #ecf5ff;
+  background: #eaf1fe;
 }
 </style>

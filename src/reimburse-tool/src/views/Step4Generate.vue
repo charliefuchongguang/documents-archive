@@ -50,8 +50,11 @@
         @click="execute"
       >
         <template #icon><el-icon><FolderAdd /></el-icon></template>
-        选择输出目录并执行
+        {{ compatOutput ? '生成并下载 ZIP' : '选择输出目录并执行' }}
       </el-button>
+      <div v-if="compatOutput" style="margin-top:8px;font-size:12px;color:#666e7a;">
+        当前为兼容模式：发票文件、报销单与合并 PDF 将打成一个 ZIP 包下载到浏览器下载目录（解压后即归档结果）。
+      </div>
 
       <!-- 进度区 -->
       <div v-if="executing" class="progress-area">
@@ -145,6 +148,7 @@ import { fileToPngs, mergePrintImages, mergeOtherPdfs } from '../services/pdfMer
 import { parseItineraryPdf } from '../services/itineraryParser'
 import { rebuildItineraryPngs } from '../services/itineraryRebuilder'
 import { PDFDocument } from 'pdf-lib'
+import { hasFsaSupport, createZipOutputHandle, downloadBlob } from '../services/fileCompat'
 
 const sessionStore = useSessionStore()
 const formStore = useFormStore()
@@ -170,6 +174,8 @@ const pdfInfos = ref([])
 const mergeWarnings = ref([])
 const costRecordMessage = ref('')
 const costRecordFailed = ref(false)
+// 兼容模式：HTTP 非安全上下文 / 浏览器无 File System Access API 时，结果打包 ZIP 下载
+const compatOutput = !hasFsaSupport()
 
 // 行程单判定：invoiceType 含"行程单"（兼容"打车行程单/滴滴行程单/高德行程单"等）
 const isItinerary = (inv) => (inv.invoiceType || '').includes('行程单')
@@ -243,14 +249,20 @@ async function execute() {
   completed.value = false
 
   try {
-    // 1. 选择输出目录
+    // 1. 选择输出目录（兼容模式：使用内存 ZIP 输出句柄）
     let outputDirHandle
-    try {
-      outputDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' })
-    } catch (e) {
-      // 用户取消选择目录
-      executing.value = false
-      return
+    let zipOutput = null
+    if (compatOutput) {
+      zipOutput = createZipOutputHandle()
+      outputDirHandle = zipOutput.handle
+    } else {
+      try {
+        outputDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' })
+      } catch (e) {
+        // 用户取消选择目录
+        executing.value = false
+        return
+      }
     }
 
     // 2. 归档发票文件
@@ -427,6 +439,20 @@ async function execute() {
 
     mergePhase.value = false
 
+    // 5.5 兼容模式：将内存 ZIP 包触发下载
+    if (zipOutput) {
+      try {
+        const zipBlob = await zipOutput.toBlob()
+        const zipName = `${folderName.value}.zip`
+        downloadBlob(zipBlob, zipName)
+        mergedFiles.value.push(`${zipName}（已下载）`)
+        completedSteps.value.push('已打包为 ZIP 下载')
+      } catch (zipErr) {
+        console.error('打包 ZIP 失败：', zipErr)
+        ElMessage.warning(`打包 ZIP 失败：${zipErr.message}`)
+      }
+    }
+
     // 6. 完成
     completed.value = true
     ElMessage.success('归档与生成完成！')
@@ -488,7 +514,7 @@ function formatFileSize(bytes) {
 
 .section-card {
   background: #fff;
-  border: 1px solid #ebeef5;
+  border: 1px solid #e7e9ee;
   border-radius: 8px;
   padding: 20px 24px;
   margin-bottom: 16px;
@@ -497,7 +523,7 @@ function formatFileSize(bytes) {
 .section-title {
   font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 16px;
   padding-bottom: 8px;
   border-bottom: 1px solid #f0f0f0;
@@ -514,19 +540,19 @@ function formatFileSize(bytes) {
 
 .preview-label {
   font-size: 13px;
-  color: #909399;
+  color: #666e7a;
   margin-bottom: 8px;
 }
 
 /* 文件夹树 */
 .folder-tree {
-  background: #f5f7fa;
+  background: #f6f7f9;
   border-radius: 6px;
   padding: 12px 16px;
   font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
   font-size: 13px;
   line-height: 1.8;
-  color: #303133;
+  color: #1f2329;
 }
 
 .tree-line {
@@ -535,33 +561,33 @@ function formatFileSize(bytes) {
 
 .tree-root {
   font-weight: 600;
-  color: #409eff;
+  color: #2B7AF6;
 }
 
 .tree-sub {
   padding-left: 24px;
-  color: #606266;
+  color: #454c55;
 }
 
 .tree-sub2 {
   padding-left: 48px;
-  color: #909399;
+  color: #666e7a;
 }
 
 .tree-count {
   margin-left: 8px;
   font-size: 12px;
-  color: #909399;
+  color: #666e7a;
 }
 
 /* Excel 文件名 */
 .excel-name {
-  background: #f5f7fa;
+  background: #f6f7f9;
   border-radius: 6px;
   padding: 8px 16px;
   font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
   font-size: 13px;
-  color: #303133;
+  color: #1f2329;
 }
 
 .print-layout-option {
@@ -572,7 +598,7 @@ function formatFileSize(bytes) {
 
 .option-label {
   font-size: 13px;
-  color: #909399;
+  color: #666e7a;
   margin-bottom: 8px;
 }
 
@@ -584,7 +610,7 @@ function formatFileSize(bytes) {
 .progress-text {
   text-align: center;
   font-size: 13px;
-  color: #606266;
+  color: #454c55;
   margin-top: 8px;
 }
 
@@ -608,7 +634,7 @@ function formatFileSize(bytes) {
 
 .result-item {
   font-size: 14px;
-  color: #303133;
+  color: #1f2329;
 }
 
 /* 错误列表 */
@@ -621,7 +647,7 @@ function formatFileSize(bytes) {
 .pdf-info-list {
   margin-top: 12px;
   text-align: left;
-  background: #f5f7fa;
+  background: #f6f7f9;
   border-radius: 6px;
   padding: 10px 14px;
 }
@@ -629,7 +655,7 @@ function formatFileSize(bytes) {
 .pdf-info-title {
   font-size: 13px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 8px;
 }
 
@@ -639,7 +665,7 @@ function formatFileSize(bytes) {
   align-items: center;
   font-size: 13px;
   padding: 4px 0;
-  border-bottom: 1px solid #ebeef5;
+  border-bottom: 1px solid #e7e9ee;
 }
 
 .pdf-info-item:last-child {
@@ -647,12 +673,12 @@ function formatFileSize(bytes) {
 }
 
 .pdf-info-name {
-  color: #303133;
+  color: #1f2329;
   font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
 }
 
 .pdf-info-detail {
-  color: #909399;
+  color: #666e7a;
   flex-shrink: 0;
   margin-left: 12px;
 }
@@ -665,6 +691,6 @@ function formatFileSize(bytes) {
 
 .error-list li {
   margin-bottom: 4px;
-  color: #606266;
+  color: #454c55;
 }
 </style>

@@ -1,6 +1,6 @@
 /**
- * 大模型客户端封装
- * 通过自有后端 /api/ai/* 代理调用，统一 API Key 由服务端保管，不下发前端。
+ * 大模型客户端封装（阿里百炼 / 通义千问）
+ * 通过自有后端 /api/reimburse/ai/chat 代理调用，统一 API Key 由服务端保管，不下发前端。
  */
 import { apiRequest } from './api'
 
@@ -35,7 +35,7 @@ function normalizeCityName(name) {
  * @param {Object} options - { maxTokens, temperature }
  * @returns {Promise<string>} AI 回复文本
  */
-export async function callDeepSeek(systemPrompt, userContent, options = {}) {
+export async function callModel(systemPrompt, userContent, options = {}) {
   const messages = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userContent }
@@ -134,7 +134,7 @@ export async function recognizeInvoice(rawData) {
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const aiContent = await callDeepSeek(INVOICE_SYSTEM_PROMPT, userContent)
+      const aiContent = await callModel(INVOICE_SYSTEM_PROMPT, userContent)
       const result = extractJsonFromAiContent(aiContent)
 
       if (typeof result.invoiceType === 'string') result.invoiceType = result.invoiceType.trim()
@@ -206,7 +206,7 @@ export async function recognizeInvoiceByVision(imageBase64) {
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const content = await callDeepSeek(VISION_SYSTEM_PROMPT, userContent)
+      const content = await callModel(VISION_SYSTEM_PROMPT, userContent)
       const result = extractJsonFromAiContent(content)
 
       if (typeof result.invoiceType === 'string') result.invoiceType = result.invoiceType.trim()

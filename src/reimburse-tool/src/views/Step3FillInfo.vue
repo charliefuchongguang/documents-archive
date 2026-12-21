@@ -451,7 +451,7 @@ defineExpose({
 
 .section-card {
   background: #fff;
-  border: 1px solid #ebeef5;
+  border: 1px solid #e7e9ee;
   border-radius: 8px;
   padding: 20px 24px;
   margin-bottom: 16px;
@@ -460,7 +460,7 @@ defineExpose({
 .section-title {
   font-size: 15px;
   font-weight: 600;
-  color: #303133;
+  color: #1f2329;
   margin-bottom: 16px;
   padding-bottom: 8px;
   border-bottom: 1px solid #f0f0f0;
@@ -471,6 +471,7 @@ defineExpose({
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 12px;
   padding: 6px 0;
   font-size: 14px;
 }
@@ -484,7 +485,7 @@ defineExpose({
   display: inline-block;
   width: 14px;
   font-size: 10px;
-  color: #909399;
+  color: #666e7a;
   margin-right: 2px;
   transition: transform 0.2s;
 }
@@ -499,7 +500,7 @@ defineExpose({
 }
 
 .calc-label.clickable:hover {
-  color: #409eff;
+  color: #2B7AF6;
 }
 
 /* 发票明细行 */
@@ -514,26 +515,28 @@ defineExpose({
 
 .calc-row.detail-row .calc-label {
   font-size: 12px;
-  color: #909399;
+  color: #666e7a;
 }
 
 .detail-value {
   font-size: 12px;
-  color: #909399;
+  color: #666e7a;
 }
 
 .calc-label {
-  color: #606266;
+  color: #454c55;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .calc-value {
-  color: #303133;
+  color: #1f2329;
   font-variant-numeric: tabular-nums;
 }
 
 .calc-hint {
   font-size: 12px;
-  color: #909399;
+  color: #666e7a;
   margin-left: 4px;
 }
 
@@ -555,7 +558,7 @@ defineExpose({
 .total-value {
   font-size: 20px;
   font-weight: 700;
-  color: #409eff;
+  color: #2B7AF6;
 }
 
 .chinese-amount {
@@ -565,7 +568,7 @@ defineExpose({
 
 /* 金额高亮 */
 .highlight-amount {
-  color: #f56c6c;
+  color: #c0392b;
   font-weight: 500;
 }
 
@@ -577,5 +580,15 @@ defineExpose({
 /* 输入数字组件宽度 */
 :deep(.el-input-number) {
   width: 100%;
+}
+
+/* 补助标准 / 出差天数输入框保持定宽，避免挤压左侧标签换行 */
+:deep(.el-input-number.days-input) {
+  width: 110px;
+  flex: 0 0 110px;
+}
+:deep(.el-input-number.subsidy-input) {
+  width: 130px;
+  flex: 0 0 130px;
 }
 </style>

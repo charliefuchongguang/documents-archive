@@ -1,11 +1,11 @@
 /**
  * 文档类型内容识别服务（AI 兜底）
  * 用于「从文件夹导入」时，对文件名/文件夹无法命中的文件，按内容判断所属文档类型。
- * 流程：读取文本 / MineRU 转 Markdown → 截断 → DeepSeek 分类 → 校验白名单
+ * 流程：读取文本 / MineRU 转 Markdown → 截断 → 阿里百炼模型分类 → 校验白名单
  */
 const crypto = require('crypto');
 const fileTypes = require('../utils/fileTypes');
-const deepseekService = require('./deepseek');
+const bailianService = require('./bailian');
 const mineruService = require('./mineru');
 
 /**
@@ -151,7 +151,7 @@ class ClassifierService {
     }
 
     const snippet = content.slice(0, MAX_CONTENT_CHARS);
-    const raw = await deepseekService.callDeepSeek(buildPrompt(snippet), { jsonMode: true });
+    const raw = await bailianService.callModel(buildPrompt(snippet), { jsonMode: true });
     return normalizeResult(raw);
   }
 }

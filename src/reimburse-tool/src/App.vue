@@ -19,17 +19,25 @@
       <div v-if="!isSupported" class="unsupported-overlay">
         <div class="unsupported-card">
           <div class="unsupported-icon">⚠️</div>
-          <h2>浏览器不兼容</h2>
-          <p>当前浏览器不支持文件系统访问，请使用 Chrome 或 Edge 浏览器（版本 ≥ 120）</p>
+          <h2>当前浏览器不支持文件系统访问</h2>
+          <p>请使用 Chrome 或 Edge 浏览器（版本 ≥ 120），并确保通过 HTTPS 地址访问（如 https://dangan.bjzcc.cn:60443）。</p>
+          <p>当前页面安全上下文：{{ isSecureContext ? '是' : '否（HTTP 页面，浏览器不开放本地目录读写 API）' }}</p>
         </div>
       </div>
 
       <template v-else>
-        <!-- 顶部导航栏 -->
-        <AppHeader @open-settings="settingsVisible = true" />
+        <!-- 兼容模式提示 -->
+        <div v-if="compatMode" class="compat-banner">
+          当前页面为 HTTP 非安全环境（如测试环境），浏览器未开放本地目录读写接口（Edge / Chrome 仅在 HTTPS 或 localhost 下提供）。已启用兼容模式：发票通过浏览器「选择文件夹」只读读取，生成结果打包为 ZIP 下载到浏览器下载目录。
+        </div>
 
-        <!-- Tab 切换 -->
-        <el-tabs v-model="activeTab" class="app-tabs">
+        <!-- Tab 切换（外层顶栏已显示页名，不再重复标题栏；右侧保留返回与报销设置入口） -->
+        <div class="app-tabs-wrap">
+          <div class="app-tab-actions">
+            <el-button size="small" text @click="backToArchive">← 返回归档系统</el-button>
+            <el-button size="small" plain @click="settingsVisible = true">报销设置</el-button>
+          </div>
+          <el-tabs v-model="activeTab" class="app-tabs">
           <el-tab-pane label="报销流程" name="flow">
             <!-- 步骤条 -->
             <div class="steps-wrapper">
@@ -44,7 +52,7 @@
             <!-- 主内容区 -->
             <el-main class="app-main">
               <Step1SelectFolder v-if="currentStep === 0" />
-              <Step2ReviewInvoices v-else-if="currentStep === 1" ref="step2Ref" />
+              <Step2ReviewInvoices v-else-if="currentStep === 1" ref="step2Ref" @go-prev="prevStep" />
               <Step3FillInfo v-else-if="currentStep === 2" ref="step3Ref" />
               <Step4Generate v-else-if="currentStep === 3" />
             </el-main>
@@ -74,9 +82,10 @@
           </el-tab-pane>
 
           <el-tab-pane label="出差日历" name="calendar">
-            <TripCalendar />
-          </el-tab-pane>
-        </el-tabs>
+              <TripCalendar />
+            </el-tab-pane>
+          </el-tabs>
+        </div>
 
         <!-- 设置弹窗 -->
         <SettingsDialog v-model:visible="settingsVisible" />
@@ -92,7 +101,6 @@ import { useAuthStore } from './stores/auth'
 import { useHistoryStore } from './stores/history'
 import { useProjectsStore } from './stores/projects'
 import { useSessionStore } from './stores/session'
-import AppHeader from './components/AppHeader.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import Step1SelectFolder from './views/Step1SelectFolder.vue'
 import Step2ReviewInvoices from './views/Step2ReviewInvoices.vue'
@@ -110,6 +118,8 @@ const activeTab = ref('flow')
 const currentStep = ref(0)
 const settingsVisible = ref(false)
 const isSupported = ref(true)
+const compatMode = ref(false)
+const isSecureContext = window.isSecureContext
 const step2Ref = shallowRef(null)
 const step3Ref = shallowRef(null)
 
@@ -117,10 +127,25 @@ function goArchive() {
   window.top.location.href = '/#/projects'
 }
 
+function backToArchive() {
+  try {
+    if (window.top) window.top.location.href = '/#/projects'
+    else window.location.href = '/#/projects'
+  } catch {
+    window.location.href = '/#/projects'
+  }
+}
+
 onMounted(async () => {
-  // 浏览器兼容性检测
-  if (!('showDirectoryPicker' in window)) {
-    isSupported.value = false
+  // 能力检测：无 showDirectoryPicker 时，若支持 webkitdirectory 则进入兼容模式
+  const hasFsa = typeof window.showDirectoryPicker === 'function'
+  const canPickFolderDir = 'webkitdirectory' in document.createElement('input')
+  if (!hasFsa) {
+    if (canPickFolderDir) {
+      compatMode.value = true
+    } else {
+      isSupported.value = false
+    }
   }
 
   // 校验归档登录态并加载用户信息
@@ -201,7 +226,31 @@ html, body, #app {
   height: 100vh;
 }
 
-/* Tab 切换栏 */
+/* Tab 切换栏（右侧叠放返回 / 报销设置入口，替代原内层标题栏） */
+.app-tabs-wrap {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.app-tab-actions {
+  position: absolute;
+  top: 0;
+  right: 20px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 5;
+}
+
+.app-tab-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
 .app-tabs {
   flex: 1;
   display: flex;
@@ -212,8 +261,8 @@ html, body, #app {
 .app-tabs > .el-tabs__header {
   margin: 0;
   padding: 0 20px;
-  background: #f5f7fa;
-  border-bottom: 1px solid #e4e7ed;
+  background: var(--brand-card);
+  border-bottom: 1px solid var(--brand-border);
   flex-shrink: 0;
 }
 
@@ -233,9 +282,9 @@ html, body, #app {
 }
 
 .steps-wrapper {
-  padding: 20px 40px;
-  background-color: #f5f7fa;
-  border-bottom: 1px solid #e4e7ed;
+  padding: 18px 40px 14px;
+  background-color: var(--brand-bg);
+  border-bottom: 1px solid var(--brand-border);
   flex-shrink: 0;
 }
 
@@ -243,15 +292,15 @@ html, body, #app {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
-  background-color: #fff;
+  background-color: var(--brand-card);
 }
 
 .app-footer {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-top: 1px solid #e4e7ed;
-  background-color: #fff;
+  border-top: 1px solid var(--brand-border);
+  background-color: var(--brand-card);
   height: 60px !important;
   flex-shrink: 0;
 }
@@ -261,32 +310,44 @@ html, body, #app {
   gap: 12px;
 }
 
+/* 兼容模式提示条 */
+.compat-banner {
+  flex-shrink: 0;
+  padding: 6px 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--status-pending);
+  background: var(--status-pending-bg);
+  border-bottom: 1px solid #f3e2c4;
+}
+
 /* 登录态校验占位 */
 .auth-gate {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #f5f7fa;
+  background-color: var(--brand-bg);
 }
 
 .auth-gate-card {
   text-align: center;
   padding: 36px 44px;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  background: var(--brand-card);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
 }
 
 .auth-gate-card h2 {
   font-size: 18px;
-  color: #303133;
+  color: var(--brand-text);
   margin-bottom: 10px;
 }
 
 .auth-gate-card p {
   font-size: 13px;
-  color: #909399;
+  color: var(--brand-text-muted);
   margin-bottom: 18px;
 }
 
@@ -297,16 +358,17 @@ html, body, #app {
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #f5f7fa;
+  background-color: var(--brand-bg);
   z-index: 9999;
 }
 
 .unsupported-card {
   text-align: center;
   padding: 48px;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  background: var(--brand-card);
+  border: 1px solid var(--brand-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
   max-width: 480px;
 }
 
@@ -317,13 +379,13 @@ html, body, #app {
 
 .unsupported-card h2 {
   font-size: 20px;
-  color: #303133;
+  color: var(--brand-text);
   margin-bottom: 12px;
 }
 
 .unsupported-card p {
   font-size: 14px;
-  color: #606266;
+  color: var(--brand-text-secondary);
   line-height: 1.6;
 }
 </style>

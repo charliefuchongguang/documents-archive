@@ -624,8 +624,8 @@ window.Extract = {
     // 2. 将 content 替换为实际文档内容
     const prompt = promptTemplate.replace('{{content}}', content);
 
-    // 3. 调用 DeepSeek API
-    const result = await window.API.callDeepSeek(prompt);
+    // 3. 调用阿里百炼模型 API
+    const result = await window.API.callModel(prompt);
 
     // 4. 返回提取结果（API 已返回 JSON 对象）
     return result;

@@ -1,0 +1,110 @@
+/* ============================================
+   差旅费报销工具 · 主题覆盖
+   对齐归档系统设计 token：品牌蓝 #2B7AF6 / 灰阶 / 4px 圆角
+   ============================================ */
+:root {
+  --brand-primary: #2B7AF6;
+  --brand-primary-dark: #1a66d6;
+  --brand-text: #1f2329;
+  --brand-text-secondary: #454c55;
+  --brand-text-muted: #666e7a;
+  --brand-text-placeholder: #9aa1ab;
+  --brand-border: #e7e9ee;
+  --brand-bg: #f6f7f9;
+  --brand-card: #ffffff;
+  --brand-surface-subtle: #f7f8fa;
+  --brand-radius: 8px;
+  --brand-radius-input: 4px;
+  --brand-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.06);
+  --status-pending: #9a5a00;
+  --status-pending-bg: #fbf3e6;
+
+  /* Element Plus 主色对齐品牌 */
+  --el-color-primary: #2B7AF6;
+  --el-color-primary-light-3: #5c97f8;
+  --el-color-primary-light-5: #8db4fa;
+  --el-color-primary-light-7: #bed2fc;
+  --el-color-primary-light-8: #d6e2fd;
+  --el-color-primary-light-9: #eaf1fe;
+  --el-color-primary-dark-2: #1a66d6;
+
+  --el-color-danger: #c0392b;
+  --el-color-danger-light-3: #d3686b;
+  --el-color-danger-light-5: #df9395;
+  --el-color-danger-light-7: #ecbebf;
+  --el-color-danger-light-8: #f2d4d5;
+  --el-color-danger-light-9: #f9e9ea;
+  --el-color-danger-dark-2: #9a1f22;
+  --el-color-error: #c0392b;
+  --el-color-error-light-3: #d3686b;
+  --el-color-error-light-5: #df9395;
+  --el-color-error-light-7: #ecbebf;
+  --el-color-error-light-8: #f2d4d5;
+  --el-color-error-light-9: #f9e9ea;
+  --el-color-error-dark-2: #9a1f22;
+
+  /* 边框 / 底色 / 文本灰阶 */
+  --el-border-color: #e7e9ee;
+  --el-border-color-light: #eef0f3;
+  --el-border-color-lighter: #f2f4f7;
+  --el-border-color-extra-light: #f6f7f9;
+  --el-border-color-dark: #d9dce1;
+  --el-border-color-darker: #c9ced6;
+  --el-fill-color: #f0f2f5;
+  --el-fill-color-light: #f6f7f9;
+  --el-fill-color-lighter: #fafbfc;
+  --el-fill-color-extra-light: #fcfcfd;
+  --el-fill-color-blank: #ffffff;
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #f6f7f9;
+  --el-bg-color-overlay: #ffffff;
+  --el-text-color-primary: #1f2329;
+  --el-text-color-regular: #454c55;
+  --el-text-color-secondary: #666e7a;
+  --el-text-color-placeholder: #9aa1ab;
+  --el-text-color-disabled: #9aa1ab;
+  --el-disabled-text-color: #9aa1ab;
+  --el-table-header-text-color: #454c55;
+  --el-table-text-color: #454c55;
+  --el-border-radius-base: 4px;
+  --el-border-radius-small: 4px;
+  --el-border-radius-round: 20px;
+  --el-box-shadow-light: 0 2px 12px 0 rgba(0, 0, 0, 0.06);
+  --el-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans SC", sans-serif;
+}
+
+body {
+  color: var(--brand-text);
+  font-family: var(--el-font-family);
+  -webkit-font-smoothing: antialiased;
+}
+
+.el-card {
+  border-color: var(--brand-border);
+  border-radius: var(--brand-radius);
+}
+
+.el-button {
+  font-weight: 400;
+}
+
+.el-tabs__item {
+  color: var(--brand-text-secondary);
+}
+
+.el-tabs__item.is-active {
+  color: var(--brand-primary);
+  font-weight: 500;
+}
+
+.el-tabs__active-bar {
+  background-color: var(--brand-primary);
+}
+
+.el-dialog {
+  border-radius: var(--brand-radius);
+}
+
+.el-message-box {
+  border-radius: var(--brand-radius);
+}

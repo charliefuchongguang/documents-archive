@@ -105,6 +105,14 @@ function navigateTo(path) {
 window.navigateTo = navigateTo;
 
 /**
+ * 注册路由离开守卫（用于未保存修改提示）；传 null 清除
+ * @param {Function|null} guard
+ */
+window.setRouteLeaveGuard = function (guard) {
+  window.__routeLeaveGuard = typeof guard === 'function' ? guard : null;
+};
+
+/**
  * 获取当前登录用户
  * @returns {Object|null}
  */
@@ -129,6 +137,7 @@ const app = Vue.createApp({
   data() {
     return {
       currentRoute: parseRoute(),
+      lastHash: window.location.hash || '#/projects',
       showSettings: false,  // 设置弹窗开关
       showLogin: !Http.isLoggedIn(),  // 是否显示登录页
       currentUser: null,    // 当前登录用户
@@ -188,25 +197,33 @@ const app = Vue.createApp({
       this.currentUser = null;
       this.userLoading = false;
       this.showLogin = true;
-    },
-    /**
-     * 顶栏全局搜索：跳到项目列表并带上关键词
-     * @param {string} keyword
-     */
-    onShellSearch(keyword) {
-      const text = String(keyword || '').trim();
-      window.__pendingProjectSearch = text;
-      if (this.currentRoute.name === 'home') {
-        // 已在列表页，hash 不变不会重新解析，用事件通知列表页应用关键词
-        window.dispatchEvent(new CustomEvent('shell-search', { detail: text }));
-      } else {
-        window.navigateTo('#/projects');
-      }
     }
   },
   async mounted() {
-    // 监听 hash 变化，实时更新当前路由
-    window.addEventListener('hashchange', () => {
+    // 监听 hash 变化，实时更新当前路由；有离开守卫时先确认（如未保存的看板配置）
+    window.addEventListener('hashchange', async () => {
+      const nextHash = window.location.hash;
+      if (window.__skipRouteLeaveGuard) {
+        window.__skipRouteLeaveGuard = false;
+        this.lastHash = nextHash;
+        this.currentRoute = parseRoute();
+        return;
+      }
+      const guard = window.__routeLeaveGuard;
+      if (typeof guard === 'function') {
+        let allow = false;
+        try {
+          allow = await guard(nextHash);
+        } catch (e) {
+          allow = false;
+        }
+        if (!allow) {
+          window.__skipRouteLeaveGuard = true;
+          window.location.hash = this.lastHash;
+          return;
+        }
+      }
+      this.lastHash = nextHash;
       this.currentRoute = parseRoute();
     });
 
@@ -247,7 +264,6 @@ const app = Vue.createApp({
         :user="currentUser"
         :route="currentRoute"
         @open-settings="openSettings"
-        @search="onShellSearch"
       >
         <workbench-page
           v-if="currentPage === 'workbench'"
@@ -388,10 +404,7 @@ app.component('app-shell', {
     user: { type: Object, default: null },
     route: { type: Object, required: true }
   },
-  emits: ['open-settings', 'search'],
-  data() {
-    return { searchText: '' };
-  },
+  emits: ['open-settings'],
   computed: {
     isAdmin() {
       const u = this.user;
@@ -403,13 +416,13 @@ app.component('app-shell', {
     },
     pageTitle() {
       const name = this.route.name;
-      if (name === 'home') return '归档项目';
+      if (name === 'home') return '项目归档';
       const map = {
         workbench: '工作台',
-        project: '归档项目详情',
+        project: '项目归档详情',
         review: '复核并确认信息',
-        'admin-archives': '归档记录',
-        'admin-contracts': '合同',
+        'admin-archives': '档案查询和下载',
+        'admin-contracts': '合同归档',
         'admin-users': '用户管理',
         'admin-departments': '地域部门配置',
         'board': '项目看板',
@@ -460,9 +473,6 @@ app.component('app-shell', {
       if (this.route.name !== name) return false;
       if (name !== 'home') return true;
       return ((this.route.params && this.route.params.category) || '') === (cat || '');
-    },
-    submitSearch() {
-      this.$emit('search', this.searchText);
     }
   },
   template: `
@@ -479,11 +489,11 @@ app.component('app-shell', {
           <div v-if="canUseFinanceWorkbench" class="shell-nav-item" :class="{ 'is-active': navActive('finance') }" role="button" tabindex="0"
                @click="go('#/finance')" @keydown.enter="go('#/finance')">财务工作台</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('home') }" role="button" tabindex="0"
-               @click="go('#/projects')" @keydown.enter="go('#/projects')">归档项目</div>
+               @click="go('#/projects')" @keydown.enter="go('#/projects')">项目归档</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-contracts') }" role="button" tabindex="0"
-               @click="go('#/admin-contracts')" @keydown.enter="go('#/admin-contracts')">合同</div>
+               @click="go('#/admin-contracts')" @keydown.enter="go('#/admin-contracts')">合同归档</div>
           <div v-if="isAdmin" class="shell-nav-item" :class="{ 'is-active': navActive('admin-archives') }" role="button" tabindex="0"
-               @click="go('#/admin-archives')" @keydown.enter="go('#/admin-archives')">归档记录</div>
+               @click="go('#/admin-archives')" @keydown.enter="go('#/admin-archives')">档案查询和下载</div>
 
           <div class="shell-nav-group">常用工具</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('tools-reimburse') }" role="button" tabindex="0"
@@ -515,10 +525,6 @@ app.component('app-shell', {
             <span class="shell-top-sub" v-if="pageSub">{{ pageSub }}</span>
           </div>
           <div class="shell-top-right">
-            <form class="shell-search" @submit.prevent="submitSearch">
-              <span class="lens" aria-hidden="true"></span>
-              <input v-model="searchText" type="search" placeholder="搜索归档项目名称 / 编号 / 建设单位" aria-label="搜索归档项目" />
-            </form>
             <span class="shell-top-user">{{ userLine }}</span>
             <el-button text @click="$emit('open-settings')">设置</el-button>
           </div>
@@ -983,7 +989,7 @@ app.component('settings-dialog', {
       this.passwordForm = { oldPassword: '', newPassword: '', confirmPassword: '' };
     },
     /**
-     * 测试 DeepSeek 连接（通过后端代理）
+     * 测试阿里百炼模型连接（通过后端代理）
      */
     async testConn() {
       this.testing = true;
@@ -1112,7 +1118,7 @@ app.component('settings-dialog', {
         <template v-if="isAdmin">
           <!-- AI 服务状态（仅管理员可见） -->
           <el-form-item label="AI 服务">
-            <el-input value="DeepSeek（通过后端代理）" disabled />
+            <el-input value="阿里百炼 · 通义千问（通过后端代理）" disabled />
           </el-form-item>
 
           <div v-if="testResult" style="margin-bottom: 16px;">
@@ -1124,7 +1130,7 @@ app.component('settings-dialog', {
             />
           </div>
 
-          <div style="margin-bottom: 16px; padding: 12px; background: #f5f7fa; border-radius: 4px; font-size: 13px; color: #666;">
+          <div style="margin-bottom: 16px; padding: 12px; background: var(--color-surface-subtle); border-radius: 4px; font-size: 13px; color: #666;">
             API Key 由后端统一管理，前端无需配置
           </div>
 
@@ -1136,7 +1142,7 @@ app.component('settings-dialog', {
               :loading="rebuildingSearchIndex"
               @click="rebuildSearchIndex"
             >重建查询</el-button>
-            <div style="margin-top: 8px; font-size: 12px; color: #909399; line-height: 1.5;">
+            <div style="margin-top: 8px; font-size: 12px; color: var(--color-text-muted); line-height: 1.5;">
               清空后按当前库全量生成项目/标段查询索引，用于首页高级筛选。
             </div>
           </el-form-item>
@@ -1408,8 +1414,10 @@ app.component('home-page', {
       this.navigateTo('#/project/' + projectId);
     },
     async deleteProject(project) {
+      const name = (project && project.projectName) || '此归档项目';
+      const no = project && project.projectNo ? `（${project.projectNo}）` : '';
       try {
-        await ElMessageBox.confirm('确定要删除此归档项目吗？删除后不可恢复。', '确认删除', {
+        await ElMessageBox.confirm(`确定删除归档项目「${name}」${no}吗？删除后不可恢复。`, '确认删除', {
           confirmButtonText: '删除',
           cancelButtonText: '取消',
           type: 'warning'
@@ -3504,7 +3512,7 @@ app.component('project-page', {
   template: `
     <div class="page-container" v-loading="loading">
       <div class="page-crumb">
-        <a href="javascript:;" @click="navigateTo('#/projects')">归档项目</a>
+        <a href="javascript:;" @click="navigateTo('#/projects')">项目归档</a>
         <span>/</span>
         <b>{{ project ? project.projectName : '' }}</b>
       </div>
@@ -3553,7 +3561,7 @@ app.component('project-page', {
           <!-- 项目编号 / 地域 / 采购类型 / 标段配置 -->
           <div class="config-section">
             <div style="width: 100%; display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 13px; color: #606266; white-space: nowrap;">项目编号：</span>
+              <span style="font-size: 13px; color: var(--color-text-secondary); white-space: nowrap;">项目编号：</span>
               <el-tag
                 :size="hasAssignedProjectNo ? 'default' : 'small'"
                 :type="hasAssignedProjectNo ? undefined : 'success'"
@@ -3564,7 +3572,7 @@ app.component('project-page', {
             </div>
 
             <div style="width: 100%; display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 13px; color: #606266; white-space: nowrap;">所属地域：</span>
+              <span style="font-size: 13px; color: var(--color-text-secondary); white-space: nowrap;">所属地域：</span>
               <el-select
                 v-model="region"
                 size="small"
@@ -3580,7 +3588,7 @@ app.component('project-page', {
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 13px; color: #606266; white-space: nowrap;">采购类型：</span>
+              <span style="font-size: 13px; color: var(--color-text-secondary); white-space: nowrap;">采购类型：</span>
               <el-select
                 v-model="procurementType"
                 size="small"
@@ -3596,7 +3604,7 @@ app.component('project-page', {
             </div>
 
             <div style="width: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-              <span style="font-size: 13px; color: #606266; white-space: nowrap;">归档模板：</span>
+              <span style="font-size: 13px; color: var(--color-text-secondary); white-space: nowrap;">归档模板：</span>
               <el-select
                 v-model="archiveTemplateSelect"
                 size="small"
@@ -3620,13 +3628,13 @@ app.component('project-page', {
               {{ showSegmentConfig ? '收起标段配置' : (isLocked ? '查看标段' : '配置多标段') }}
             </el-button>
 
-            <div v-if="!isCostProject && showSegmentConfig" style="width: 100%; background: #fff; border-radius: 8px; padding: 12px 16px; border: 1px solid #e4e7ed;">
+            <div v-if="!isCostProject && showSegmentConfig" style="width: 100%; background: #fff; border-radius: 8px; padding: 12px 16px; border: 1px solid var(--color-border);">
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                 <span style="font-size: 13px; font-weight: 500;">标段列表（共 {{ segments.length }} 个）</span>
                 <el-button v-if="!isLocked" size="small" type="primary" plain @click="addSegment">+ 添加标段</el-button>
               </div>
               <div v-for="(seg, idx) in segments" :key="idx" style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
-                <span style="font-size: 13px; color: #909399; min-width: 50px;">标段{{ idx + 1 }}</span>
+                <span style="font-size: 13px; color: var(--color-text-muted); min-width: 50px;">标段{{ idx + 1 }}</span>
                 <el-input v-model="seg.name" size="small" placeholder="标段名称（如：一标段）" style="flex: 1;" :disabled="isLocked" @input="markSegmentDirty" @change="saveSegmentNameNow" />
                 <el-button v-if="!isLocked" size="small" text type="danger" @click="removeSegment(idx)" :disabled="segments.length <= 1 || segmentSaving">删除</el-button>
               </div>
@@ -4044,7 +4052,7 @@ app.component('project-page', {
           共发现 <b>{{ folderItems.length }}</b> 个可导入文件
           <span v-if="folderUnsupportedCount > 0">，跳过 {{ folderUnsupportedCount }} 个不支持的格式</span>
           <span v-if="folderJunkCount > 0">，忽略 {{ folderJunkCount }} 个系统/临时文件</span>
-          <span v-if="folderTruncated" style="color: #e6a23c;">，超出单次上限，仅保留部分文件</span>
+          <span v-if="folderTruncated" style="color: var(--color-warning);">，超出单次上限，仅保留部分文件</span>
         </div>
 
         <el-alert
@@ -4115,7 +4123,7 @@ app.component('project-page', {
               >
                 <el-option v-for="(seg, si) in segments" :key="si" :label="seg.name || ('标段' + (si + 1))" :value="si + 1" />
               </el-select>
-              <span v-else style="color: #c0c4cc;">—</span>
+              <span v-else style="color: var(--color-text-placeholder);">—</span>
             </template>
           </el-table-column>
           <el-table-column label="来源" width="90">
@@ -4204,7 +4212,7 @@ app.component('project-page', {
             </el-table-column>
             <el-table-column label="问题" width="220">
               <template #default="{ row }">
-                <span style="color: #f56c6c;">{{ row.statusText }}</span>
+                <span style="color: var(--color-danger);">{{ row.statusText }}</span>
                 <span v-if="row.errorMsg" :title="row.errorMsg" class="folder-row-reason"> {{ row.errorMsg }}</span>
               </template>
             </el-table-column>
@@ -5342,13 +5350,13 @@ app.component('review-page', {
       </div>
 
       <!-- 所属地域 / 采购类型显示（只读） -->
-      <div v-if="!loading && project" style="padding: 8px 20px; display: flex; align-items: center; gap: 16px; background: #f5f7fa; flex-wrap: wrap;">
+      <div v-if="!loading && project" style="padding: 8px 20px; display: flex; align-items: center; gap: 16px; background: var(--color-surface-subtle); flex-wrap: wrap;">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <span style="font-size: 13px; color: #606266;">所属地域：</span>
+          <span style="font-size: 13px; color: var(--color-text-secondary);">所属地域：</span>
           <el-tag size="small" type="info">{{ region || '未设置' }}</el-tag>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
-          <span style="font-size: 13px; color: #606266;">采购类型：</span>
+          <span style="font-size: 13px; color: var(--color-text-secondary);">采购类型：</span>
           <el-tag size="small">
             {{ procurementType === 'F' ? '服务(F)' : procurementType === 'G' ? '工程(G)' : '货物(H)' }}
           </el-tag>
@@ -5366,7 +5374,7 @@ app.component('review-page', {
           <el-form-item label="序号">
             <el-input :model-value="costSeqDisplay" disabled style="max-width: 320px;" />
           </el-form-item>
-          <div style="margin: -8px 0 8px; font-size: 12px; color: #909399;">
+          <div style="margin: -8px 0 8px; font-size: 12px; color: var(--color-text-muted);">
             以下字段对应《公司造价咨询项目资料归档统计表》A–P 列（Q 列及以后不进入系统）。
           </div>
         </el-form>
@@ -5482,7 +5490,7 @@ app.component('review-page', {
           </el-collapse>
 
           <div v-if="!isCostProject" style="padding: 16px 20px;">
-            <h4 style="margin-bottom: 12px; color: #303133;">各标段信息</h4>
+            <h4 style="margin-bottom: 12px; color: var(--color-text);">各标段信息</h4>
             <el-card v-for="(seg, idx) in displaySegments" :key="idx" style="margin-bottom: 12px;" shadow="hover">
               <template #header>
                 <span v-if="isMultiSegment" style="font-weight: bold;">{{ seg.name || ('标段' + (idx + 1)) }}</span>
@@ -5548,7 +5556,7 @@ app.component('review-page', {
 
           <!-- 履约评价：置于标段信息之后，按标段独立填写 -->
           <div v-if="!isCostProject" class="evaluation-section">
-            <h4 style="margin: 0 0 6px; color: #303133;">履约评价</h4>
+            <h4 style="margin: 0 0 6px; color: var(--color-text);">履约评价</h4>
             <div class="evaluation-hint">
               优先取履约评价；无评价时自动带出招标文件中的招标人及联系人。评价信息按标段填写。
             </div>
@@ -6047,8 +6055,9 @@ app.component('admin-contract-ledger-page', {
       this.formSaving = false;
     },
     async confirmDelete(row) {
+      const name = (row && row.name) || '此合同';
       try {
-        await ElMessageBox.confirm('确定要删除此合同吗？删除后不可恢复。', '确认删除', {
+        await ElMessageBox.confirm(`确定删除合同「${name}」吗？删除后不可恢复。`, '确认删除', {
           confirmButtonText: '删除',
           cancelButtonText: '取消',
           type: 'warning'
@@ -6087,18 +6096,15 @@ app.component('admin-contract-ledger-page', {
   template: `
     <div class="page-container">
       <div class="page-head">
-        <div>
-          <div class="head-title">合同</div>
-          <div class="cl-subtitle">公司合同存档 · 管理员与业务共同维护 · 按部门可见</div>
-        </div>
+        <div class="page-desc">公司合同存档 · 管理员与业务共同维护 · 按部门可见</div>
         <div class="head-actions">
           <el-button type="primary" @click="openCreateDialog">+ 新增</el-button>
           <el-button :loading="exporting" @click="exportAll">导出合同</el-button>
         </div>
       </div>
 
-      <div style="padding: 20px;" v-loading="loading">
-        <div class="search-bar" style="margin-bottom: 16px;">
+      <div class="ui-content" v-loading="loading">
+        <div class="search-bar" style="margin-bottom: 14px;">
           <div class="search-bar-filters contract-search-bar">
             <el-input
               v-model="searchText"
@@ -6122,7 +6128,7 @@ app.component('admin-contract-ledger-page', {
           <el-table-column label="公司" width="96">
             <template #default="{ row }">
               <el-tag v-if="row.company" size="small" effect="plain">{{ getCompanyLabel(row.company) }}</el-tag>
-              <span v-else style="color:#c0c4cc;">—</span>
+              <span v-else style="color:var(--color-text-placeholder);">—</span>
             </template>
           </el-table-column>
           <el-table-column label="合同名称" min-width="260">
@@ -6156,7 +6162,7 @@ app.component('admin-contract-ledger-page', {
                 <span v-if="paymentSummary(row) !== '—'"> · {{ paymentSummary(row) }}</span>
                 <el-tag v-if="row.isEstimated" size="small" type="warning" style="margin-left:4px;">估算</el-tag>
               </template>
-              <span v-else style="color:#c0c4cc;">—</span>
+              <span v-else style="color:var(--color-text-placeholder);">—</span>
             </template>
           </el-table-column>
           <el-table-column prop="natureRaw" label="合同性质" min-width="130" show-overflow-tooltip />
@@ -6225,7 +6231,7 @@ app.component('admin-contract-ledger-page', {
           >
             <el-button size="small" :loading="extractingClauses">上传合同并提取回款条款</el-button>
           </el-upload>
-          <span style="font-size:12px; color:#909399;">解析后自动回填合同信息与回款条款，核对后保存；与项目归档侧提取互相独立</span>
+          <span style="font-size:12px; color:var(--color-text-muted);">解析后自动回填合同信息与回款条款，核对后保存；与项目归档侧提取互相独立</span>
         </div>
 
         <el-form label-width="118px" class="contract-form-grid">
@@ -6398,6 +6404,8 @@ app.component('board-settings-page', {
     return {
       loading: false,
       saving: false,
+      savedSnapshot: '',
+      savedSettings: null,
       settings: {
         nodeTemplates: { tender: [], cost: [], consult: [] },
         timeRules: [],
@@ -6408,6 +6416,9 @@ app.component('board-settings-page', {
     };
   },
   computed: {
+    isDirty() {
+      return this.savedSnapshot !== '' && this._settingsSnapshot() !== this.savedSnapshot;
+    },
     tenderNodes() {
       return (this.settings.nodeTemplates && this.settings.nodeTemplates.tender) || [];
     },
@@ -6430,8 +6441,45 @@ app.component('board-settings-page', {
   },
   async mounted() {
     await this.load();
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    if (window.setRouteLeaveGuard) {
+      window.setRouteLeaveGuard(() => this.confirmLeave());
+    }
+  },
+  beforeUnmount() {
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    if (window.setRouteLeaveGuard) {
+      window.setRouteLeaveGuard(null);
+    }
   },
   methods: {
+    /**
+     * 仅针对需要手动保存的部分（节点模板 / 时间规则 / 关注缓冲）生成快照
+     * @returns {string}
+     */
+    _settingsSnapshot() {
+      const s = this.settings || {};
+      const tender = ((s.nodeTemplates && s.nodeTemplates.tender) || []).map((n) => ({
+        key: n.key || '',
+        label: n.label || '',
+        owner: n.owner || ''
+      }));
+      const rules = (s.timeRules || []).map((r) => ({
+        from: r.from || '',
+        to: r.to || '',
+        days: Number(r.days) || 0,
+        enabled: !!r.enabled
+      }));
+      return JSON.stringify({
+        tender,
+        rules,
+        watchBufferDays: Number(s.watchBufferDays) || 0
+      });
+    },
+    _markSettingsSaved() {
+      this.savedSnapshot = this._settingsSnapshot();
+      this.savedSettings = JSON.parse(JSON.stringify(this.settings));
+    },
     async load() {
       this.loading = true;
       try {
@@ -6443,10 +6491,19 @@ app.component('board-settings-page', {
           watchBufferDays: s.watchBufferDays || 0
         };
         this.categories = catRes.items || [];
+        this._markSettingsSaved();
       } catch (error) {
         ElMessage.error('加载看板配置失败: ' + error.message);
       }
       this.loading = false;
+    },
+    async loadCategories() {
+      try {
+        const catRes = await API.getFinanceCategories();
+        this.categories = catRes.items || [];
+      } catch (error) {
+        ElMessage.error('加载费用类别失败: ' + error.message);
+      }
     },
     addRule() {
       this.settings.timeRules.push({ id: '', from: 'announce', to: 'win_notice', days: 5, enabled: true });
@@ -6455,15 +6512,46 @@ app.component('board-settings-page', {
       this.settings.timeRules.splice(idx, 1);
     },
     async saveSettings() {
+      if (this.saving || !this.isDirty) return;
       this.saving = true;
       try {
         const res = await API.saveBoardSettings(this.settings);
-        if (res.settings) this.settings = res.settings;
+        if (res.settings) {
+          this.settings = {
+            nodeTemplates: res.settings.nodeTemplates || this.settings.nodeTemplates,
+            timeRules: res.settings.timeRules || [],
+            watchBufferDays: res.settings.watchBufferDays || 0
+          };
+        }
+        this._markSettingsSaved();
         ElMessage.success('看板配置已保存');
       } catch (error) {
         ElMessage.error(error.message || '保存失败');
       }
       this.saving = false;
+    },
+    discardChanges() {
+      if (!this.isDirty || !this.savedSettings) return;
+      this.settings = JSON.parse(JSON.stringify(this.savedSettings));
+      ElMessage.info('已放弃未保存的修改');
+    },
+    handleBeforeUnload(e) {
+      if (!this.isDirty) return;
+      e.preventDefault();
+      e.returnValue = '';
+    },
+    async confirmLeave() {
+      if (!this.isDirty) return true;
+      try {
+        await ElMessageBox.confirm('看板配置有未保存的修改，离开后这些修改将丢失。', '未保存的修改', {
+          confirmButtonText: '放弃修改并离开',
+          cancelButtonText: '留在本页',
+          type: 'warning'
+        });
+        return true;
+      } catch (e) {
+        return false;
+      }
     },
     flowTypeLabels(cat) {
       const map = { invoice: '开票', receipt: '到账', cost: '成本', refund: '退付' };
@@ -6474,9 +6562,11 @@ app.component('board-settings-page', {
       return item ? item.label : scope;
     },
     async toggleCategory(cat) {
+      const nextEnabled = !cat.enabled;
       try {
-        await API.updateFinanceCategory(cat.key, { enabled: !cat.enabled });
-        await this.load();
+        await API.updateFinanceCategory(cat.key, { enabled: nextEnabled });
+        ElMessage.success(nextEnabled ? `已启用「${cat.name}」` : `已停用「${cat.name}」`);
+        await this.loadCategories();
       } catch (error) {
         ElMessage.error(error.message || '操作失败');
       }
@@ -6494,7 +6584,7 @@ app.component('board-settings-page', {
         });
         ElMessage.success('费用类别已添加');
         this.newCategory = { name: '', flowTypes: ['invoice', 'receipt'], summaryScope: 'income', sortOrder: 70, enabled: true };
-        await this.load();
+        await this.loadCategories();
       } catch (error) {
         ElMessage.error(error.message || '添加失败');
       }
@@ -6508,7 +6598,7 @@ app.component('board-settings-page', {
       try {
         await API.deleteFinanceCategory(cat.key);
         ElMessage.success('已删除');
-        await this.load();
+        await this.loadCategories();
       } catch (error) {
         ElMessage.error(error.message || '删除失败');
       }
@@ -6517,84 +6607,107 @@ app.component('board-settings-page', {
   template: `
     <div class="page-container">
       <div class="page-head">
-        <div>
-          <div class="head-title">看板配置</div>
-          <div class="cl-subtitle">节点模板（按类别）、时间推断规则与建议关注缓冲、费用类别字典</div>
+        <div class="page-desc">节点模板（按类别）、时间推断规则与建议关注缓冲、费用类别字典</div>
+        <div class="head-actions">
+          <span v-if="isDirty" class="ui-small" style="color: var(--status-pending);">有未保存的修改</span>
         </div>
       </div>
-      <div style="padding: 20px;" v-loading="loading">
-        <h3 style="margin: 0 0 10px; font-size: 14px;">节点模板 · 招标代理（7 节点）</h3>
-        <el-table :data="tenderNodes" size="small" border style="max-width: 760px; margin-bottom: 8px;">
-          <el-table-column label="节点 key" width="140"><template #default="{ row }">{{ row.key }}</template></el-table-column>
-          <el-table-column label="展示名称" width="220">
-            <template #default="{ row }"><el-input v-model="row.label" size="small" /></template>
-          </el-table-column>
-          <el-table-column label="责任人 / 角色">
-            <template #default="{ row }"><el-input v-model="row.owner" size="small" placeholder="如：王青平 / 财务" /></template>
-          </el-table-column>
-        </el-table>
-        <div style="font-size:12px; color:#909399; margin-bottom:18px;">
-          造价、咨询节点模板待业务确认（未配置前这两类项目显示「节点待定」，不计进度）
-        </div>
+      <div class="ui-content" v-loading="loading">
+        <div class="ui-admin-stack">
+          <div class="ui-card">
+            <div class="ui-card-head">节点模板 · 招标代理（7 节点）</div>
+            <div class="ui-table-wrap">
+              <el-table :data="tenderNodes" size="small" style="width: 100%;">
+                <el-table-column type="index" label="#" width="48" />
+                <el-table-column label="展示名称" width="220">
+                  <template #default="{ row }"><el-input v-model="row.label" size="small" /></template>
+                </el-table-column>
+                <el-table-column label="责任人 / 角色">
+                  <template #default="{ row }"><el-input v-model="row.owner" size="small" placeholder="如：王青平 / 财务" /></template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div class="ui-hint" style="margin-top: 8px;">
+              造价、咨询节点模板待业务确认（未配置前这两类项目显示「节点待定」，不计进度）
+            </div>
+          </div>
 
-        <h3 style="margin: 0 0 10px; font-size: 14px;">时间推断规则（用于预期日期与「建议关注」）</h3>
-        <el-table :data="settings.timeRules" size="small" border style="max-width: 860px; margin-bottom: 8px;">
-          <el-table-column label="触发节点（已完成）" width="220">
-            <template #default="{ row }">
-              <el-select v-model="row.from" size="small" style="width:100%;">
-                <el-option v-for="n in tenderNodes" :key="n.key" :label="n.label" :value="n.key" />
-              </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column label="预期节点（未完成）" width="220">
-            <template #default="{ row }">
-              <el-select v-model="row.to" size="small" style="width:100%;">
-                <el-option v-for="n in tenderNodes" :key="n.key" :label="n.label" :value="n.key" />
-              </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column label="间隔（天）" width="140">
-            <template #default="{ row }"><el-input-number v-model="row.days" :min="0" :max="3650" size="small" controls-position="right" style="width:110px;" /></template>
-          </el-table-column>
-          <el-table-column label="启用" width="80">
-            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
-          </el-table-column>
-          <el-table-column label="操作" width="80">
-            <template #default="{ $index }"><el-button size="small" type="danger" text @click="removeRule($index)">删除</el-button></template>
-          </el-table-column>
-        </el-table>
-        <div style="display:flex; gap:12px; align-items:center; margin-bottom: 10px;">
-          <el-button size="small" @click="addRule">+ 添加规则</el-button>
-          <span style="font-size:12px; color:#606266;">建议关注缓冲：超过预期日期</span>
-          <el-input-number v-model="settings.watchBufferDays" :min="0" :max="365" size="small" controls-position="right" style="width:100px;" />
-          <span style="font-size:12px; color:#606266;">天仍未完成，才标记「建议关注」</span>
-          <el-button type="primary" size="small" :loading="saving" @click="saveSettings">保存节点与规则配置</el-button>
-        </div>
-        <div style="font-size:12px; color:#909399; margin-bottom:22px;">
-          说明：节点完成时间优先取文档内业务日期；预期日期 = 触发节点完成日期 + 间隔天数（多条命中取最早）
-        </div>
+          <div class="ui-card">
+            <div class="ui-card-head">时间推断规则 <span class="ui-card-sub">用于预期日期与「建议关注」</span></div>
+            <div class="ui-table-wrap">
+              <el-table :data="settings.timeRules" size="small" style="width: 100%;">
+                <el-table-column label="触发节点（已完成）" width="220">
+                  <template #default="{ row }">
+                    <el-select v-model="row.from" size="small" style="width: 100%;">
+                      <el-option v-for="n in tenderNodes" :key="n.key" :label="n.label" :value="n.key" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+                <el-table-column label="预期节点（未完成）" min-width="220">
+                  <template #default="{ row }">
+                    <el-select v-model="row.to" size="small" style="width: 100%;">
+                      <el-option v-for="n in tenderNodes" :key="n.key" :label="n.label" :value="n.key" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+                <el-table-column label="间隔（天）" width="140">
+                  <template #default="{ row }"><el-input-number v-model="row.days" :min="0" :max="3650" size="small" controls-position="right" style="width: 110px;" /></template>
+                </el-table-column>
+                <el-table-column label="启用" width="80">
+                  <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
+                </el-table-column>
+                <el-table-column label="操作" width="80">
+                  <template #default="{ $index }"><el-button size="small" type="danger" text @click="removeRule($index)">删除</el-button></template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div class="ui-inline-form" style="margin-top: 10px;">
+              <el-button size="small" @click="addRule">+ 添加规则</el-button>
+              <span class="ui-small ui-muted">建议关注缓冲：超过预期日期</span>
+              <el-input-number v-model="settings.watchBufferDays" :min="0" :max="365" size="small" controls-position="right" style="width: 100px;" />
+              <span class="ui-small ui-muted">天仍未完成，才标记「建议关注」</span>
+            </div>
+            <div class="ui-hint" style="margin-top: 8px;">
+              说明：节点完成时间优先取文档内业务日期；预期日期 = 触发节点完成日期 + 间隔天数（多条命中取最早）
+            </div>
+          </div>
 
-        <h3 style="margin: 0 0 10px; font-size: 14px;">费用类别字典</h3>
-        <el-table :data="categories" size="small" border style="max-width: 860px; margin-bottom: 10px;">
-          <el-table-column label="类别名称" width="130"><template #default="{ row }">{{ row.name }}</template></el-table-column>
-          <el-table-column label="适用发生类型" width="170"><template #default="{ row }">{{ flowTypeLabels(row) }}</template></el-table-column>
-          <el-table-column label="汇总口径" width="190"><template #default="{ row }">{{ scopeLabel(row.summaryScope) }}</template></el-table-column>
-          <el-table-column label="启用" width="80">
-            <template #default="{ row }"><el-switch :model-value="row.enabled" @change="toggleCategory(row)" /></template>
-          </el-table-column>
-          <el-table-column label="操作">
-            <template #default="{ row }"><el-button size="small" type="danger" text @click="removeCategory(row)">删除</el-button></template>
-          </el-table-column>
-        </el-table>
-        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; max-width: 900px;">
-          <el-input v-model="newCategory.name" placeholder="新类别名称" size="small" style="width:140px;" />
-          <el-checkbox-group v-model="newCategory.flowTypes" style="display:inline-flex; gap:6px;">
-            <el-checkbox v-for="ft in flowTypeOptions" :key="ft.code" :label="ft.code">{{ ft.label }}</el-checkbox>
-          </el-checkbox-group>
-          <el-select v-model="newCategory.summaryScope" size="small" style="width:190px;">
-            <el-option v-for="s in scopeOptions" :key="s.code" :label="s.label" :value="s.code" />
-          </el-select>
-          <el-button size="small" type="primary" plain @click="addCategory">+ 添加费用类别</el-button>
+          <div class="ui-card">
+            <div class="ui-card-head">费用类别字典 <span class="ui-card-sub">开关 / 新增 / 删除即时生效，无需点击底部保存</span></div>
+            <div class="ui-table-wrap">
+              <el-table :data="categories" size="small" style="width: 100%;">
+                <el-table-column label="类别名称" width="130"><template #default="{ row }">{{ row.name }}</template></el-table-column>
+                <el-table-column label="适用发生类型" width="170"><template #default="{ row }">{{ flowTypeLabels(row) }}</template></el-table-column>
+                <el-table-column label="汇总口径" width="190"><template #default="{ row }">{{ scopeLabel(row.summaryScope) }}</template></el-table-column>
+                <el-table-column label="启用" width="80">
+                  <template #default="{ row }"><el-switch :model-value="row.enabled" @change="toggleCategory(row)" /></template>
+                </el-table-column>
+                <el-table-column label="操作">
+                  <template #default="{ row }"><el-button size="small" type="danger" text @click="removeCategory(row)">删除</el-button></template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div class="ui-inline-form" style="margin-top: 10px;">
+              <el-input v-model="newCategory.name" placeholder="新类别名称" size="small" style="width: 140px;" />
+              <el-checkbox-group v-model="newCategory.flowTypes" style="display: inline-flex; gap: 6px;">
+                <el-checkbox v-for="ft in flowTypeOptions" :key="ft.code" :label="ft.code">{{ ft.label }}</el-checkbox>
+              </el-checkbox-group>
+              <el-select v-model="newCategory.summaryScope" size="small" style="width: 190px;">
+                <el-option v-for="s in scopeOptions" :key="s.code" :label="s.label" :value="s.code" />
+              </el-select>
+              <el-button size="small" type="primary" plain @click="addCategory">+ 添加费用类别</el-button>
+            </div>
+          </div>
+        </div>
+        <div class="ui-save-bar" :class="{ 'is-dirty': isDirty }">
+          <span class="ui-save-status">
+            <template v-if="isDirty">有未保存的修改（节点模板 / 时间推断规则 / 建议关注缓冲）</template>
+            <template v-else>节点模板与时间推断规则已保存</template>
+          </span>
+          <div class="ui-save-actions">
+            <el-button size="small" :disabled="!isDirty || saving" @click="discardChanges">放弃修改</el-button>
+            <el-button type="primary" size="small" :loading="saving" :disabled="!isDirty" @click="saveSettings">保存节点与规则配置</el-button>
+          </div>
         </div>
       </div>
     </div>
@@ -6730,20 +6843,18 @@ app.component('project-board-page', {
   template: `
     <div class="page-container">
       <div class="page-head">
-        <div>
-          <div class="head-title">项目看板</div>
-          <div class="cl-subtitle">归档为唯一数据源 · 看板只读投影 · 节点进度由归档材料推导</div>
-        </div>
+        <div class="page-desc">归档为唯一数据源 · 看板只读投影 · 节点进度由归档材料推导</div>
         <div class="head-actions">
           <el-button @click="exportBoard">导出看板</el-button>
         </div>
       </div>
-      <div style="padding: 20px;" v-loading="loading">
-        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
-          <div class="seg" style="display:inline-flex; border:1px solid #dcdfe6; border-radius:3px; overflow:hidden;">
+      <div class="ui-content" v-loading="loading">
+        <div class="ui-toolbar" style="margin-bottom: 14px;">
+          <div class="ui-segmented">
             <button
               v-for="tab in categoryTabs" :key="tab.code" type="button"
-              :style="{ padding:'5px 12px', border:'none', cursor:'pointer', fontSize:'12px', background: filters.category === tab.code ? '#409eff' : '#fff', color: filters.category === tab.code ? '#fff' : '#606266' }"
+              class="ui-segmented-item"
+              :class="{ 'is-active': filters.category === tab.code }"
               @click="setCategory(tab.code)"
             >{{ tab.label }} {{ tab.count }}</button>
           </div>
@@ -6754,85 +6865,88 @@ app.component('project-board-page', {
           <el-select v-model="filters.departmentId" placeholder="全部部门" clearable style="width:130px;" @change="load">
             <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
           </el-select>
-          <el-input v-model="filters.search" placeholder="搜索项目名称/编号" clearable style="width:220px;" @keyup.enter="load" @clear="load" />
+          <el-input v-model="filters.search" placeholder="搜索项目名称/编号" clearable style="width:210px;" @keyup.enter="load" @clear="load" />
           <el-button @click="load">查询</el-button>
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:16px;">
-          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
-            <div style="font-size:12px; color:#909399;">在办项目</div>
-            <div style="font-size:24px; font-weight:300;">{{ stats.inProgress || 0 }}</div>
-            <div style="font-size:12px; color:#909399;">招标代理 {{ categoryCounts.tender || 0 }} · 造价 {{ categoryCounts.cost || 0 }} · 咨询 {{ categoryCounts.consult || 0 }}</div>
+        <div class="ui-stat-grid" style="margin-bottom: 16px;">
+          <div class="ui-stat-tile">
+            <div class="stat-k">在办项目</div>
+            <div class="stat-v">{{ stats.inProgress || 0 }}</div>
+            <div class="stat-d">招标代理 {{ categoryCounts.tender || 0 }} · 造价 {{ categoryCounts.cost || 0 }} · 咨询 {{ categoryCounts.consult || 0 }}</div>
           </div>
-          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
-            <div style="font-size:12px; color:#909399;">建议关注</div>
-            <div style="font-size:24px; font-weight:300;">{{ stats.watchCount || 0 }}</div>
-            <div style="font-size:12px; color:#909399;">按推断规则（可在看板配置调整）</div>
+          <div class="ui-stat-tile">
+            <div class="stat-k">建议关注</div>
+            <div class="stat-v">{{ stats.watchCount || 0 }}</div>
+            <div class="stat-d">按推断规则（可在看板配置调整）</div>
           </div>
-          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
-            <div style="font-size:12px; color:#909399;">应收未到账（万元）</div>
-            <div style="font-size:24px; font-weight:300;">{{ fmtWan(stats.receivableOutstandingCents) }}</div>
-            <div style="font-size:12px; color:#909399;">回款条款来自项目归档合同</div>
+          <div class="ui-stat-tile">
+            <div class="stat-k">应收未到账（万元）</div>
+            <div class="stat-v">{{ fmtWan(stats.receivableOutstandingCents) }}</div>
+            <div class="stat-d">回款条款来自项目归档合同</div>
           </div>
-          <div style="border:1px solid #ebeef5; border-radius:4px; padding:12px 14px;">
-            <div style="font-size:12px; color:#909399;">本月流水</div>
-            <div style="font-size:24px; font-weight:300;">{{ stats.monthFlowCount || 0 }} 笔</div>
-            <div style="font-size:12px; color:#909399;">到账 {{ fmtWan(stats.monthReceiptCents) }} · 开票 {{ fmtWan(stats.monthInvoiceCents) }} · 成本 {{ fmtWan(stats.monthCostCents) }}</div>
+          <div class="ui-stat-tile">
+            <div class="stat-k">本月流水</div>
+            <div class="stat-v">{{ stats.monthFlowCount || 0 }}<span class="unit">笔</span></div>
+            <div class="stat-d">到账 {{ fmtWan(stats.monthReceiptCents) }} · 开票 {{ fmtWan(stats.monthInvoiceCents) }} · 成本 {{ fmtWan(stats.monthCostCents) }}</div>
           </div>
         </div>
 
-        <el-table :data="items" stripe size="small" style="width:100%;" row-key="id">
-          <el-table-column label="项目编号" width="170">
-            <template #default="{ row }"><span style="font-family:monospace;">{{ row.projectNo || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="项目名称" min-width="260">
-            <template #default="{ row }">
-              <a href="javascript:;" @click="goDetail(row)" :style="{ color: row.isLegacy ? '#909399' : '#2563eb' }">{{ row.name }}</a>
-              <el-tag v-if="row.isLegacy" size="small" type="info" style="margin-left:4px;">历史</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="类别" width="90">
-            <template #default="{ row }"><el-tag size="small" effect="plain">{{ row.categoryName }}</el-tag></template>
-          </el-table-column>
-          <el-table-column label="地域 / 部门" width="150">
-            <template #default="{ row }">{{ row.region || '—' }} / {{ row.departmentName || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="进度" width="160">
-            <template #default="{ row }">
-              <template v-if="row.templateAvailable">
-                <el-progress :percentage="percent(row)" :stroke-width="8" :show-text="false" style="width:90px; display:inline-block; vertical-align:middle;" />
-                <span style="font-size:12px; color:#909399; margin-left:4px;">{{ row.progressDone }}/{{ row.progressTotal }}</span>
-              </template>
-              <el-tag v-else size="small" type="info" effect="plain">节点待定</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="回款条款" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }">{{ paymentSummary(row.paymentTerms) }}</template>
-          </el-table-column>
-          <el-table-column label="应收" width="90" align="right">
-            <template #default="{ row }">{{ fmtWan(row.finance.receivableCents) }}</template>
-          </el-table-column>
-          <el-table-column label="已开票" width="90" align="right">
-            <template #default="{ row }">{{ fmtWan(row.finance.invoiceCents) }}</template>
-          </el-table-column>
-          <el-table-column label="已到账" width="90" align="right">
-            <template #default="{ row }">{{ fmtWan(row.finance.receiptCents) }}</template>
-          </el-table-column>
-          <el-table-column label="未到账" width="90" align="right">
-            <template #default="{ row }">{{ fmtWan(row.finance.unreceivedCents) }}</template>
-          </el-table-column>
-          <el-table-column label="已发生成本" width="100" align="right">
-            <template #default="{ row }">{{ fmtWan(row.finance.costCents) }}</template>
-          </el-table-column>
-          <el-table-column label="状态" width="180">
-            <template #default="{ row }">
-              <el-tag size="small" :type="row.statusText === '已完成' ? 'success' : (row.statusText === '建议关注' ? 'warning' : 'info')" effect="plain">{{ row.statusText }}</el-tag>
-              <span v-if="row.statusText === '建议关注'" style="font-size:12px; color:#e6a23c; margin-left:4px;">{{ row.watchNodeLabel }}</span>
-              <span v-else-if="row.currentNodeLabel && row.statusText === '进行中'" style="font-size:12px; color:#909399; margin-left:4px;">{{ row.currentNodeLabel }}</span>
-            </template>
-          </el-table-column>
-        </el-table>
-
+        <div class="ui-table-card">
+          <div class="ui-table-wrap">
+            <el-table :data="items" stripe size="small" style="width:100%;" row-key="id">
+              <el-table-column label="项目编号" width="118">
+                <template #default="{ row }"><span class="ui-code">{{ row.projectNo || '—' }}</span></template>
+              </el-table-column>
+              <el-table-column label="项目名称" min-width="170">
+                <template #default="{ row }">
+                  <a href="javascript:;" class="ui-link" :class="{ 'is-legacy': row.isLegacy }" @click="goDetail(row)">{{ row.name }}</a>
+                  <span v-if="row.isLegacy" class="ui-tag ui-tag--neutral" style="margin-left:4px;">历史</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="类别" width="84">
+                <template #default="{ row }"><span class="ui-tag ui-tag--primary">{{ row.categoryName }}</span></template>
+              </el-table-column>
+              <el-table-column label="地域 / 部门" width="104" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.region || '—' }} / {{ row.departmentName || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="进度" width="112">
+                <template #default="{ row }">
+                  <template v-if="row.templateAvailable">
+                    <el-progress :percentage="percent(row)" :stroke-width="6" :show-text="false" style="width:56px; display:inline-block; vertical-align:middle;" />
+                    <span class="ui-small ui-muted ui-num" style="margin-left:6px;">{{ row.progressDone }}/{{ row.progressTotal }}</span>
+                  </template>
+                  <span v-else class="ui-tag ui-tag--neutral">节点待定</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="回款条款" min-width="104" show-overflow-tooltip>
+                <template #default="{ row }">{{ paymentSummary(row.paymentTerms) }}</template>
+              </el-table-column>
+              <el-table-column label="应收" width="64" align="right">
+                <template #default="{ row }"><span class="ui-num-cell">{{ fmtWan(row.finance.receivableCents) }}</span></template>
+              </el-table-column>
+              <el-table-column label="已开票" width="64" align="right">
+                <template #default="{ row }"><span class="ui-num-cell">{{ fmtWan(row.finance.invoiceCents) }}</span></template>
+              </el-table-column>
+              <el-table-column label="已到账" width="64" align="right">
+                <template #default="{ row }"><span class="ui-num-cell">{{ fmtWan(row.finance.receiptCents) }}</span></template>
+              </el-table-column>
+              <el-table-column label="未到账" width="64" align="right">
+                <template #default="{ row }"><span class="ui-num-cell">{{ fmtWan(row.finance.unreceivedCents) }}</span></template>
+              </el-table-column>
+              <el-table-column label="已发生成本" width="82" align="right">
+                <template #default="{ row }"><span class="ui-num-cell">{{ fmtWan(row.finance.costCents) }}</span></template>
+              </el-table-column>
+              <el-table-column label="状态" width="122">
+                <template #default="{ row }">
+                  <span class="ui-tag" :class="row.statusText === '已完成' ? 'ui-tag--success' : (row.statusText === '建议关注' ? 'ui-tag--warning' : 'ui-tag--neutral')">{{ row.statusText }}</span>
+                  <span v-if="row.statusText === '建议关注'" class="ui-small" style="color: var(--color-warning); margin-left: 4px;">{{ row.watchNodeLabel }}</span>
+                  <span v-else-if="row.currentNodeLabel && row.statusText === '进行中'" class="ui-small ui-muted" style="margin-left: 4px;">{{ row.currentNodeLabel }}</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </div>
       </div>
     </div>
   `
@@ -6843,9 +6957,9 @@ app.component('project-board-page', {
 // ============================================
 app.component('tools-reimburse-page', {
   template: `
-    <div style="height: calc(100vh - 64px); width: 100%; display: flex; background: #f5f7fa;">
+    <div style="height: calc(100vh - 64px); width: 100%; display: flex; background: var(--color-surface-subtle);">
       <iframe
-        src="/tools/reimburse/index.html"
+        src="/tools/reimburse/index.html?v=20261221-3"
         title="差旅费报销"
         style="flex: 1; width: 100%; height: 100%; border: 0; background: #fff;"
       ></iframe>
@@ -6889,6 +7003,16 @@ app.component('project-board-detail-page', {
     goArchive() {
       navigateTo('/project/' + encodeURIComponent(this.projectId));
     },
+    archiveStatusText(status) {
+      const map = {
+        draft: '草稿',
+        pending_review: '待审核',
+        pending_paper: '待纸质核对',
+        review_rejected: '审核驳回',
+        archived: '已归档'
+      };
+      return map[status] || status || '—';
+    },
     fmtWan(cents) {
       if (cents === null || cents === undefined) return '—';
       const n = Number(cents);
@@ -6919,144 +7043,144 @@ app.component('project-board-detail-page', {
   },
   template: `
     <div class="page-container">
-      <div class="page-head" style="align-items:flex-start;">
-        <div style="min-width:0;">
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <el-button text @click="goBack">← 返回项目看板</el-button>
-            <template v-if="detail && detail.project">
-              <span style="font-family:monospace; color:#909399;">{{ detail.project.projectNo }}</span>
-              <span class="head-title" style="font-size:18px;">{{ detail.project.name }}</span>
-              <el-tag size="small" effect="plain">{{ detail.project.categoryName }}</el-tag>
-              <el-tag size="small" type="info">{{ detail.project.companyLabel }}</el-tag>
-              <el-tag v-if="detail.project.isLegacy" size="small" type="info">历史项目</el-tag>
-            </template>
-          </div>
-          <div class="cl-subtitle" style="margin-top:6px; margin-left:74px;">项目看板详情 · 全部只读（主数据改回归档；财务数据在财务工作台录入）</div>
-        </div>
+      <div class="page-head">
+        <el-button text @click="goBack">← 返回项目看板</el-button>
+        <template v-if="detail && detail.project">
+          <span class="ui-code">{{ detail.project.projectNo }}</span>
+          <span class="head-title">{{ detail.project.name }}</span>
+          <span class="ui-tag ui-tag--primary">{{ detail.project.categoryName }}</span>
+          <span class="ui-tag ui-tag--neutral">{{ detail.project.companyLabel }}</span>
+          <span v-if="detail.project.isLegacy" class="ui-tag ui-tag--neutral">历史项目</span>
+        </template>
         <div class="head-actions" v-if="detail && detail.project">
           <el-button @click="goArchive">查看归档项目</el-button>
         </div>
       </div>
 
-      <div style="padding: 20px;" v-loading="loading">
+      <div class="ui-content" v-loading="loading">
+        <div class="ui-hint" style="margin-bottom: 12px;">项目看板详情 · 全部只读（主数据改回归档；财务数据在财务工作台录入）</div>
         <template v-if="detail && detail.project">
-          <!-- 节点条 -->
-          <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; margin-bottom:16px; background:#fff;">
-            <div style="font-size:13px; font-weight:600; margin-bottom:10px;">进度节点 <span style="font-weight:400; font-size:12px; color:#909399;">来自归档材料推导 · 只读</span></div>
-            <div v-if="detail.project.templateAvailable" style="display:flex; gap:8px; overflow-x:auto; padding:8px 0;">
-              <div v-for="n in detail.nodes" :key="n.key" :title="nodeTitle(n)" style="flex:1; min-width:110px; text-align:center;">
-                <div :style="{ width:'22px', height:'22px', borderRadius:'50%', margin:'0 auto 6px', border: n.done ? '2px solid #67c23a' : (n.watch ? '2px solid #e6a23c' : (n.state === 'current' ? '2px solid #e6a23c' : (n.state === 'waiting' ? '2px dashed #409eff' : '2px solid #dcdfe6'))), background: n.done ? '#67c23a' : '#fff', color:'#fff', fontSize:'12px', lineHeight:'18px' }">{{ n.done ? '✓' : '' }}</div>
-                <div style="font-size:13px;" :style="{ color: n.done ? '#303133' : (n.watch ? '#e6a23c' : (n.state === 'todo' ? '#c0c4cc' : '#606266')) }">{{ n.label }}</div>
-                <div style="font-size:11px; margin-top:2px;" :style="{ color: n.watch ? '#e6a23c' : '#909399' }">{{ nodeSubText(n) }}</div>
-                <div v-if="n.owner" style="font-size:11px; color:#909399;">{{ n.owner }}</div>
+          <div class="ui-card" style="margin-bottom: 16px;">
+            <div class="ui-card-head">进度节点 <span class="ui-card-sub">来自归档材料推导 · 只读</span></div>
+            <div v-if="detail.project.templateAvailable" class="ui-nodes">
+              <div
+                v-for="n in detail.nodes" :key="n.key" :title="nodeTitle(n)"
+                class="ui-node"
+                :class="{ 'is-done': n.done, 'is-warning': n.watch, 'is-waiting': n.state === 'waiting', 'is-todo': n.state === 'todo' && !n.watch }"
+              >
+                <div class="ui-node-dot">{{ n.done ? '✓' : '' }}</div>
+                <div class="ui-node-label">{{ n.label }}</div>
+                <div class="ui-node-sub">{{ nodeSubText(n) }}</div>
+                <div v-if="n.owner" class="ui-node-owner">{{ n.owner }}</div>
               </div>
             </div>
-            <div v-else style="color:#909399; font-size:13px; padding:8px 0;">{{ detail.project.categoryName }}节点模板待业务确认，暂不计算进度</div>
+            <div v-else class="ui-hint">{{ detail.project.categoryName }}节点模板待业务确认，暂不计算进度</div>
           </div>
 
-          <!-- 两栏布局：主区 + 右侧主数据 -->
-          <div style="display:grid; grid-template-columns: minmax(0, 1fr) 320px; gap:16px; align-items:start;">
-            <div style="display:flex; flex-direction:column; gap:16px; min-width:0;">
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start;">
+            <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0;">
               <!-- 回款条款 -->
-              <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
-                <div style="font-size:13px; font-weight:600; margin-bottom:10px;">回款条款 <span style="font-weight:400; font-size:12px; color:#909399;">来自项目归档合同提取 · 只读</span></div>
-                <div v-if="detail.paymentTerms" style="font-size:13px; line-height:2; color:#606266;">
-                  <div style="display:flex; gap:24px; flex-wrap:wrap;">
+              <div class="ui-card">
+                <div class="ui-card-head">回款条款 <span class="ui-card-sub">来自项目归档合同提取 · 只读</span></div>
+                <div v-if="detail.paymentTerms" class="ui-small" style="line-height: 2; color: var(--color-text-secondary);">
+                  <div style="display: flex; gap: 24px; flex-wrap: wrap;">
                     <span>向谁收费：<b>{{ detail.paymentTerms.feePayer || '—' }}</b></span>
                     <span>费率 / 打折：<b>{{ detail.paymentTerms.feeRate || '—' }}</b></span>
-                    <span>估算标记：<el-tag v-if="detail.paymentTerms.isEstimated" size="small" type="warning">估算</el-tag><span v-else>否</span></span>
+                    <span>估算标记：<span v-if="detail.paymentTerms.isEstimated" class="ui-tag ui-tag--warning">估算</span><span v-else>否</span></span>
                   </div>
-                  <div style="display:flex; gap:12px; margin-top:10px; flex-wrap:wrap;">
-                    <div v-for="b in detail.paymentTerms.batches" :key="b.index" style="flex:1; min-width:150px; border:1px solid #ebeef5; border-radius:4px; padding:10px 12px; background:#fafafa;">
-                      <div style="font-size:12px; color:#909399;">第 {{ b.index }} 期</div>
-                      <div style="font-size:16px; color:#303133; font-family:monospace;">{{ b.amount != null ? b.amount + ' 万' : '—' }}</div>
-                      <div style="font-size:12px; color:#909399;">{{ b.ratio != null ? b.ratio + '%' : '—' }}{{ b.note ? ' · ' + b.note : '' }}</div>
+                  <div class="ui-stat-grid" style="margin-top: 10px;">
+                    <div v-for="b in detail.paymentTerms.batches" :key="b.index" class="ui-stat-tile" style="background: var(--color-surface-subtle); box-shadow: none;">
+                      <div class="stat-k">第 {{ b.index }} 期</div>
+                      <div class="stat-v ui-num">{{ b.amount != null ? b.amount + ' 万' : '—' }}</div>
+                      <div class="stat-d">{{ b.ratio != null ? b.ratio + '%' : '—' }}{{ b.note ? ' · ' + b.note : '' }}</div>
                     </div>
                   </div>
-                  <div v-if="detail.paymentTerms.totalWan != null" style="margin-top:8px; font-size:12px; color:#909399;">合计：{{ detail.paymentTerms.totalWan }} 万元</div>
+                  <div v-if="detail.paymentTerms.totalWan != null" class="ui-hint" style="margin-top: 8px;">合计：{{ detail.paymentTerms.totalWan }} 万元</div>
                 </div>
-                <div v-else style="font-size:13px; color:#909399;">未提取到回款条款（项目归档上传合同后自动提取，或在复核页填写）</div>
+                <div v-else class="ui-hint">未提取到回款条款（项目归档上传合同后自动提取，或在复核页填写）</div>
               </div>
 
               <!-- 财务数据 -->
-              <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
-                <div style="font-size:13px; font-weight:600; margin-bottom:10px;">财务数据 <span style="font-weight:400; font-size:12px; color:#909399;">财务工作台流水汇总 · 只读</span></div>
-                <div style="display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; margin-bottom:12px;">
-                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
-                    <div style="font-size:12px; color:#909399;">收入 · 开票（万元）</div>
-                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.finance.summary.income.invoiceCents) }}</div>
+              <div class="ui-card">
+                <div class="ui-card-head">财务数据 <span class="ui-card-sub">财务工作台流水汇总 · 只读</span></div>
+                <div class="ui-stat-grid" style="margin-bottom: 12px;">
+                  <div class="ui-stat-tile" style="background: var(--color-surface-subtle); box-shadow: none;">
+                    <div class="stat-k">收入 · 开票（万元）</div>
+                    <div class="stat-v ui-num">{{ fmtWan(detail.finance.summary.income.invoiceCents) }}</div>
                   </div>
-                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
-                    <div style="font-size:12px; color:#909399;">收入 · 到账（万元）</div>
-                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.finance.summary.income.receiptCents) }}</div>
+                  <div class="ui-stat-tile" style="background: var(--color-surface-subtle); box-shadow: none;">
+                    <div class="stat-k">收入 · 到账（万元）</div>
+                    <div class="stat-v ui-num">{{ fmtWan(detail.finance.summary.income.receiptCents) }}</div>
                   </div>
-                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
-                    <div style="font-size:12px; color:#909399;">已发生成本（万元）</div>
-                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.finance.summary.cost.costCents) }}</div>
+                  <div class="ui-stat-tile" style="background: var(--color-surface-subtle); box-shadow: none;">
+                    <div class="stat-k">已发生成本（万元）</div>
+                    <div class="stat-v ui-num">{{ fmtWan(detail.finance.summary.cost.costCents) }}</div>
                   </div>
-                  <div style="border:1px solid #ebeef5; border-radius:4px; padding:10px 12px;">
-                    <div style="font-size:12px; color:#909399;">应收 / 未到账（万元）</div>
-                    <div style="font-size:20px; font-family:monospace;">{{ fmtWan(detail.project.finance.receivableCents) }} / {{ fmtWan(detail.project.finance.unreceivedCents) }}</div>
+                  <div class="ui-stat-tile" style="background: var(--color-surface-subtle); box-shadow: none;">
+                    <div class="stat-k">应收 / 未到账（万元）</div>
+                    <div class="stat-v ui-num">{{ fmtWan(detail.project.finance.receivableCents) }}<span class="unit">/ {{ fmtWan(detail.project.finance.unreceivedCents) }}</span></div>
                   </div>
                 </div>
-                <div style="border:1px dashed #dcdfe6; border-radius:4px; padding:10px 12px; background:#fafafa; font-size:12px; color:#606266; margin-bottom:12px;">
+                <div style="border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--color-surface-subtle); font-size: 12px; color: var(--color-text-secondary); margin-bottom: 12px;">
                   保证金 · 代收代付 · 单列不进收入与成本：已收 <b>{{ fmtWan(detail.finance.summary.deposit.receivedCents) }}</b> 万 ｜ 已退 <b>{{ fmtWan(detail.finance.summary.deposit.refundedCents) }}</b> 万 ｜ 已收待退 <b>{{ fmtWan(detail.finance.summary.deposit.pendingCents) }}</b> 万
                 </div>
-                <div style="font-size:12px; color:#909399; margin-bottom:8px;">共 {{ detail.finance.summary.flowCount }} 笔流水<span v-if="detail.finance.summary.lastOccurDate"> · 最近 {{ detail.finance.summary.lastOccurDate }}</span></div>
-                <el-table v-if="detail.finance.flows && detail.finance.flows.length" :data="detail.finance.flows" size="small" stripe style="width:100%;">
-                  <el-table-column label="发生日期" width="110"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
-                  <el-table-column label="类型" width="70"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
-                  <el-table-column label="费用类别" width="90"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
-                  <el-table-column label="金额（万）" width="100" align="right"><template #default="{ row }">{{ row.amountWan.toFixed(2) }}</template></el-table-column>
-                  <el-table-column label="备注" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
-                  <el-table-column label="录入人" width="90"><template #default="{ row }">{{ row.createdByName || '—' }}</template></el-table-column>
-                  <el-table-column label="状态" width="90"><template #default="{ row }">{{ flowStatusText(row) }}</template></el-table-column>
-                </el-table>
-                <div v-else style="font-size:12px; color:#909399;">暂无流水</div>
+                <div class="ui-hint" style="margin-bottom: 8px;">共 {{ detail.finance.summary.flowCount }} 笔流水<span v-if="detail.finance.summary.lastOccurDate"> · 最近 {{ detail.finance.summary.lastOccurDate }}</span></div>
+                <div v-if="detail.finance.flows && detail.finance.flows.length" class="ui-table-wrap">
+                  <el-table :data="detail.finance.flows" size="small" stripe style="width: 100%;">
+                    <el-table-column label="发生日期" width="110"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
+                    <el-table-column label="类型" width="70"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
+                    <el-table-column label="费用类别" width="90"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
+                    <el-table-column label="金额（万）" width="100" align="right"><template #default="{ row }"><span class="ui-num-cell">{{ row.amountWan.toFixed(2) }}</span></template></el-table-column>
+                    <el-table-column label="备注" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
+                    <el-table-column label="录入人" width="90"><template #default="{ row }">{{ row.createdByName || '—' }}</template></el-table-column>
+                    <el-table-column label="状态" width="90"><template #default="{ row }">{{ flowStatusText(row) }}</template></el-table-column>
+                  </el-table>
+                </div>
+                <div v-else class="ui-hint">暂无流水</div>
               </div>
 
               <!-- 归档完整度 -->
-              <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
-                <div style="font-size:13px; font-weight:600; margin-bottom:10px;">归档完整度 <span style="font-weight:400; font-size:12px; color:#909399;">来自归档系统 · 只读</span></div>
+              <div class="ui-card">
+                <div class="ui-card-head">归档完整度 <span class="ui-card-sub">来自归档系统 · 只读</span></div>
                 <template v-if="detail.completeness">
-                  <div style="display:flex; align-items:center; gap:12px; font-size:13px; color:#606266;">
-                    <el-progress :percentage="detail.completeness.total ? Math.round(detail.completeness.have / detail.completeness.total * 100) : 0" :stroke-width="10" style="width:220px;" />
-                    <span style="font-family:monospace;">{{ detail.completeness.have }} / {{ detail.completeness.total }} 项</span>
+                  <div style="display: flex; align-items: center; gap: 12px;" class="ui-small">
+                    <el-progress :percentage="detail.completeness.total ? Math.round(detail.completeness.have / detail.completeness.total * 100) : 0" :stroke-width="8" style="width: 220px;" />
+                    <span class="ui-num">{{ detail.completeness.have }} / {{ detail.completeness.total }} 项</span>
                   </div>
-                  <div v-if="detail.completeness.missing && detail.completeness.missing.length" style="font-size:12px; color:#909399; margin-top:8px; line-height:1.8;">
+                  <div v-if="detail.completeness.missing && detail.completeness.missing.length" class="ui-hint" style="margin-top: 8px;">
                     缺：{{ detail.completeness.missing.join('、') }}
                   </div>
                 </template>
-                <div v-else style="font-size:12px; color:#909399;">—</div>
+                <div v-else class="ui-hint">—</div>
               </div>
             </div>
 
             <!-- 项目主数据 -->
-            <div style="border:1px solid #ebeef5; border-radius:4px; padding:16px 18px; background:#fff;">
-              <div style="font-size:13px; font-weight:600; margin-bottom:10px;">项目主数据 <span style="font-weight:400; font-size:12px; color:#909399;">来自归档 · 只读</span></div>
-              <div style="font-size:13px; color:#606266; line-height:2.1;">
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">项目编号</span><span style="font-family:monospace;">{{ detail.master.projectNo || '—' }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">项目类别</span><span>{{ detail.master.categoryName }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">所属公司</span><span>{{ detail.master.companyName || '—' }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">地域</span><span>{{ detail.master.region || '—' }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">归属部门</span><span>{{ detail.master.departmentName }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">业主 / 委托单位</span><span style="text-align:right;">{{ detail.master.clientUnit || '—' }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">项目负责人</span><span>{{ detail.master.projectManager || '—' }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">技术负责人</span><span>{{ detail.master.techManager || '—' }}</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">总投资</span><span>{{ detail.master.totalInvestment || '—' }} 万元</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">合同金额</span><span>{{ detail.master.contractAmount || '—' }} 万元</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">委托金额</span><span>{{ detail.master.entrustAmount || '—' }} 万元</span></div>
-                <div style="display:flex; justify-content:space-between; gap:8px;"><span style="color:#909399;">归档状态</span><span>{{ detail.master.archiveStatus }}</span></div>
+            <div class="ui-card">
+              <div class="ui-card-head">项目主数据 <span class="ui-card-sub">来自归档 · 只读</span></div>
+              <div>
+                <div class="ui-kv-row"><span>项目编号</span><span class="ui-code">{{ detail.master.projectNo || '—' }}</span></div>
+                <div class="ui-kv-row"><span>项目类别</span><span>{{ detail.master.categoryName }}</span></div>
+                <div class="ui-kv-row"><span>所属公司</span><span>{{ detail.master.companyName || '—' }}</span></div>
+                <div class="ui-kv-row"><span>地域</span><span>{{ detail.master.region || '—' }}</span></div>
+                <div class="ui-kv-row"><span>归属部门</span><span>{{ detail.master.departmentName }}</span></div>
+                <div class="ui-kv-row"><span>业主 / 委托单位</span><span>{{ detail.master.clientUnit || '—' }}</span></div>
+                <div class="ui-kv-row"><span>项目负责人</span><span>{{ detail.master.projectManager || '—' }}</span></div>
+                <div class="ui-kv-row"><span>技术负责人</span><span>{{ detail.master.techManager || '—' }}</span></div>
+                <div class="ui-kv-row"><span>总投资</span><span>{{ detail.master.totalInvestment || '—' }} 万元</span></div>
+                <div class="ui-kv-row"><span>合同金额</span><span>{{ detail.master.contractAmount || '—' }} 万元</span></div>
+                <div class="ui-kv-row"><span>委托金额</span><span>{{ detail.master.entrustAmount || '—' }} 万元</span></div>
+                <div class="ui-kv-row"><span>归档状态</span><span>{{ archiveStatusText(detail.master.archiveStatus) }}</span></div>
               </div>
-              <div style="margin-top:12px; padding-top:10px; border-top:1px dashed #ebeef5; font-size:12px; color:#909399; line-height:1.8;">
+              <div class="ui-divider ui-hint">
                 部门由「地域/分类→部门」规则自动映射；改数据请回到归档项目或财务工作台。
               </div>
             </div>
           </div>
         </template>
-        <div v-else-if="!loading" style="text-align:center; color:#909399; padding:60px 0;">
+        <div v-else-if="!loading" class="ui-empty" style="padding: 60px 0;">
           未找到项目或无权访问
-          <div style="margin-top:12px;"><el-button @click="goBack">返回项目看板</el-button></div>
+          <div style="margin-top: 12px;"><el-button @click="goBack">返回项目看板</el-button></div>
         </div>
       </div>
     </div>
@@ -7294,115 +7418,126 @@ app.component('finance-workbench-page', {
   template: `
     <div class="page-container">
       <div class="page-head">
-        <div>
-          <div class="head-title">财务工作台</div>
-          <div class="cl-subtitle">唯一流水录入入口 · 按笔录入 · 只追加不覆盖 · 录错走冲正 · 保证金单列不进收入与成本</div>
-        </div>
+        <div class="page-desc">唯一流水录入入口 · 按笔录入 · 只追加不覆盖 · 录错走冲正 · 保证金单列不进收入与成本</div>
       </div>
-      <div style="padding: 20px;">
-        <div style="border:1px solid #ebeef5; border-radius:4px; padding:14px; margin-bottom:16px; background:#fafafa;">
-          <div style="font-size:13px; font-weight:600; margin-bottom:10px;">录入一笔 <span style="font-weight:400; color:#909399; font-size:12px;">提交后生成流水，不可修改；选错走冲正</span></div>
-          <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end;">
-            <div style="min-width:240px; flex:1;">
-              <div style="font-size:12px; color:#606266; margin-bottom:4px;">项目 *（搜索名称或编号）</div>
-              <el-select v-model="form.projectId" filterable clearable placeholder="选择项目" style="width:100%;" @change="onProjectChange">
+      <div class="ui-content">
+        <div class="ui-card" style="margin-bottom: 16px;">
+          <div class="ui-card-head">录入一笔 <span class="ui-card-sub">提交后生成流水，不可修改；选错走冲正</span></div>
+          <div class="ui-form-grid">
+            <div class="ui-form-field">
+              <div class="ui-form-label">项目 *（搜索名称或编号）</div>
+              <el-select v-model="form.projectId" filterable clearable placeholder="选择项目" style="width: 100%;" @change="onProjectChange">
                 <el-option v-for="p in projects" :key="p.id" :label="(p.projectNo ? p.projectNo + ' · ' : '') + p.projectName" :value="p.id" />
               </el-select>
             </div>
-            <div>
-              <div style="font-size:12px; color:#606266; margin-bottom:4px;">发生类型 *</div>
-              <el-radio-group v-model="form.flowType" @change="setFlowType">
-                <el-radio-button v-for="ft in flowTypes" :key="ft.code" :label="ft.code">{{ ft.label }}</el-radio-button>
-              </el-radio-group>
+            <div class="ui-form-field">
+              <div class="ui-form-label">发生类型 *</div>
+              <div class="ui-segmented">
+                <button
+                  v-for="ft in flowTypes" :key="ft.code" type="button"
+                  class="ui-segmented-item" :class="{ 'is-active': form.flowType === ft.code }"
+                  @click="setFlowType(ft.code)"
+                >{{ ft.label }}</button>
+              </div>
             </div>
-            <div>
-              <div style="font-size:12px; color:#606266; margin-bottom:4px;">金额（万元）*</div>
-              <el-input v-model="form.amountWan" type="number" placeholder="只填数字" style="width:130px;" />
+            <div class="ui-form-field">
+              <div class="ui-form-label">金额（万元）*</div>
+              <el-input v-model="form.amountWan" type="number" placeholder="只填数字" />
             </div>
-            <div>
-              <div style="font-size:12px; color:#606266; margin-bottom:4px;">发生日期 *</div>
-              <el-date-picker v-model="form.occurDate" type="date" value-format="YYYY-MM-DD" style="width:140px;" />
+            <div class="ui-form-field">
+              <div class="ui-form-label">发生日期 *</div>
+              <el-date-picker v-model="form.occurDate" type="date" value-format="YYYY-MM-DD" style="width: 100%;" />
             </div>
-            <div style="min-width:150px;">
-              <div style="font-size:12px; color:#606266; margin-bottom:4px;">备注</div>
+            <div class="ui-form-field">
+              <div class="ui-form-label">备注</div>
               <el-input v-model="form.remark" placeholder="选填，如 第2期款" />
             </div>
           </div>
-          <div style="margin-top:10px;">
-            <div style="font-size:12px; color:#606266; margin-bottom:4px;">费用类别 *（互斥项置灰）</div>
-            <el-radio-group v-model="form.categoryKey">
-              <el-radio-button v-for="c in categoriesForType" :key="c.key" :label="c.key" :disabled="categoryDisabled(c)">{{ c.name }}</el-radio-button>
-            </el-radio-group>
-            <span v-if="form.categoryKey === 'deposit'" style="margin-left:10px; font-size:12px; color:#e6a23c;">保证金：代收代付，单列不进收入</span>
+          <div class="ui-form-row">
+            <div class="ui-form-label">费用类别 *（互斥项置灰）</div>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <div class="ui-segmented">
+                <button
+                  v-for="c in categoriesForType" :key="c.key" type="button"
+                  class="ui-segmented-item"
+                  :class="{ 'is-active': form.categoryKey === c.key, 'is-disabled': categoryDisabled(c) }"
+                  :disabled="categoryDisabled(c)"
+                  @click="form.categoryKey = c.key"
+                >{{ c.name }}</button>
+              </div>
+              <span v-if="form.categoryKey === 'deposit'" class="ui-small" style="color: var(--color-warning);">保证金：代收代付，单列不进收入</span>
+            </div>
           </div>
-          <div style="margin-top:12px; display:flex; align-items:center; gap:12px;">
-            <span style="font-size:12px; color:#606266;">将生成流水：<b>{{ previewText }}</b></span>
-            <span style="flex:1;"></span>
+          <div class="ui-form-actions">
+            <span class="ui-form-preview">将生成流水：<b>{{ previewText }}</b></span>
+            <span class="ui-toolbar-spacer"></span>
             <el-button @click="form.amountWan=''; form.categoryKey=''; form.remark='';">清空金额</el-button>
             <el-button type="primary" :loading="submitting" @click="submitFlow">提交并继续录入</el-button>
           </div>
         </div>
 
-        <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
-          <span style="font-size:12px; color:#606266;">当前项目流水：</span>
-          <el-select v-model="year" style="width:100px;" @change="loadFlows">
+        <div class="ui-toolbar" style="margin-bottom: 10px;">
+          <span class="ui-small ui-muted">当前项目流水</span>
+          <el-select v-model="year" style="width: 100px;" @change="loadFlows">
             <el-option v-for="y in yearOptions" :key="y" :label="y + ' 年'" :value="y" />
           </el-select>
-          <el-select v-model="month" style="width:90px;" @change="loadFlows">
+          <el-select v-model="month" style="width: 90px;" @change="loadFlows">
             <el-option v-for="m in 12" :key="m" :label="m + ' 月'" :value="m" />
           </el-select>
           <el-button @click="loadFlows">刷新</el-button>
-          <span v-if="!selectedProjectId" style="font-size:12px; color:#909399;">请先在上方选择项目查看 / 录入流水</span>
-          <span style="flex:1;"></span>
+          <span v-if="!selectedProjectId" class="ui-small ui-muted">请先在上方选择项目查看 / 录入流水</span>
+          <span class="ui-toolbar-spacer"></span>
           <el-button size="small" @click="openImport">批量导入</el-button>
           <el-button size="small" @click="exportFlows">导出流水明细</el-button>
         </div>
 
-        <el-table :data="flows" stripe size="small" v-loading="loading" style="width:100%;">
-          <el-table-column label="发生日期" width="110"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
-          <el-table-column label="类型" width="80"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
-          <el-table-column label="费用类别" width="100"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
-          <el-table-column label="金额（万）" width="110" align="right"><template #default="{ row }">{{ row.amountWan.toFixed(2) }}</template></el-table-column>
-          <el-table-column label="备注" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
-          <el-table-column label="录入人" width="100"><template #default="{ row }">{{ row.createdByName || '—' }}</template></el-table-column>
-          <el-table-column label="状态" width="90">
-            <template #default="{ row }">
-              <el-tag v-if="row.isReversed" size="small" type="info" effect="plain">已冲正</el-tag>
-              <el-tag v-else-if="row.isReversal" size="small" type="warning" effect="plain">冲正条目</el-tag>
-              <el-tag v-else size="small" type="success" effect="plain">正常</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="90">
-            <template #default="{ row }">
-              <el-button v-if="!row.isReversed && !row.isReversal" size="small" type="danger" text @click="reverseFlow(row)">冲正</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+        <div class="ui-table-card">
+          <div class="ui-table-wrap">
+            <el-table :data="flows" stripe size="small" v-loading="loading" style="width: 100%;">
+              <el-table-column label="发生日期" width="110"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
+              <el-table-column label="类型" width="80"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
+              <el-table-column label="费用类别" width="100"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
+              <el-table-column label="金额（万）" width="110" align="right"><template #default="{ row }"><span class="ui-num-cell">{{ row.amountWan.toFixed(2) }}</span></template></el-table-column>
+              <el-table-column label="备注" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
+              <el-table-column label="录入人" width="100"><template #default="{ row }">{{ row.createdByName || '—' }}</template></el-table-column>
+              <el-table-column label="状态" width="90">
+                <template #default="{ row }">
+                  <span class="ui-tag" :class="row.isReversed ? 'ui-tag--neutral' : (row.isReversal ? 'ui-tag--warning' : 'ui-tag--success')">{{ flowStatusText(row) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="90">
+                <template #default="{ row }">
+                  <el-button v-if="!row.isReversed && !row.isReversal" size="small" type="danger" text @click="reverseFlow(row)">冲正</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </div>
 
-        <div v-if="summary" style="margin-top:10px; display:flex; gap:18px; font-size:12px; color:#606266; flex-wrap:wrap;">
+        <div v-if="summary" class="ui-hint" style="margin-top: 10px; display: flex; gap: 18px; flex-wrap: wrap;">
           <span>本期 <b>{{ summary.flowCount }}</b> 笔</span>
           <span>收入 · 开票 <b>{{ fmtWan(summary.income.invoiceCents) }}</b> 万</span>
           <span>收入 · 到账 <b>{{ fmtWan(summary.income.receiptCents) }}</b> 万</span>
           <span>成本 <b>{{ fmtWan(summary.cost.costCents) }}</b> 万</span>
           <span>保证金 <b>{{ fmtWan(summary.deposit.receivedCents) }}</b> 万（已退 {{ fmtWan(summary.deposit.refundedCents) }}，待退 {{ fmtWan(summary.deposit.pendingCents) }}，单列不进收入）</span>
-          <span style="color:#909399;">流水只追加，录错走冲正，不删除</span>
+          <span>流水只追加，录错走冲正，不删除</span>
         </div>
       </div>
 
       <el-dialog v-model="importVisible" title="批量导入流水（辅助）" width="620px" :close-on-click-modal="false">
-        <div style="font-size:12px; color:#606266; margin-bottom:10px; line-height:1.8;">
+        <div class="ui-hint" style="margin-bottom: 10px; line-height: 1.8;">
           模板列：<b>项目编号 / 项目名称</b>（二选一）、<b>发生类型</b>（开票/到账/成本/退付）、<b>费用类别</b>（名称或 key）、<b>金额(万元)</b>、<b>发生日期</b>（YYYY-MM-DD）、<b>备注</b>。<br>
           每行都走与单笔录入相同的校验；失败行在下方列出。
         </div>
-        <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+        <div class="ui-toolbar" style="margin-bottom: 10px;">
           <el-upload :show-file-list="false" :http-request="handleImportFile" accept=".xlsx,.xls,.csv">
             <el-button size="small">选择 Excel / CSV 文件</el-button>
           </el-upload>
-          <span v-if="importFileName" style="font-size:12px; color:#606266;">{{ importFileName }}（{{ importRows.length }} 行）</span>
-          <span style="flex:1;"></span>
+          <span v-if="importFileName" class="ui-small ui-muted">{{ importFileName }}（{{ importRows.length }} 行）</span>
+          <span class="ui-toolbar-spacer"></span>
           <el-button size="small" type="primary" :loading="importing" :disabled="importRows.length === 0" @click="submitImport">开始导入</el-button>
         </div>
-        <div v-if="importResult" style="font-size:12px; margin-bottom:8px;">
+        <div v-if="importResult" class="ui-small" style="margin-bottom: 8px;">
           成功 <b>{{ importResult.successCount }}</b> 笔，失败 <b>{{ importResult.failedCount }}</b> 笔
         </div>
         <el-table v-if="importErrors.length" :data="importErrors" size="small" border max-height="220">
@@ -7530,67 +7665,74 @@ app.component('department-rules-page', {
   template: `
     <div class="page-container">
       <div class="page-head">
-        <div>
-          <div class="head-title">地域部门配置</div>
-          <div class="cl-subtitle">项目与合同的归属部门按规则实时推导：分类规则优先于省份规则；未命中规则的仅特权用户可见</div>
-        </div>
+        <div class="page-desc">项目与合同的归属部门按规则实时推导：分类规则优先于省份规则；未命中规则的仅特权用户可见</div>
       </div>
-      <div style="padding: 20px;" v-loading="loading">
-        <h3 style="margin: 0 0 10px; font-size: 14px;">分类规则（优先）</h3>
-        <el-table :data="categoryRules" size="small" border style="margin-bottom: 12px; max-width: 720px;">
-          <el-table-column label="业务分类" width="160">
-            <template #default="{ row }">{{ categoryLabel(row.scopeValue) }}</template>
-          </el-table-column>
-          <el-table-column label="归属部门" width="220">
-            <template #default="{ row }">
-              <el-select :model-value="row.departmentId" size="small" style="width: 100%;" @change="(v) => onDeptChange(row, v)">
+      <div class="ui-content" v-loading="loading">
+        <div class="ui-admin-stack">
+          <div class="ui-card">
+            <div class="ui-card-head">分类规则 <span class="ui-card-sub">优先于省份规则</span></div>
+            <div class="ui-table-wrap">
+              <el-table :data="categoryRules" size="small" style="width: 100%;">
+                <el-table-column label="业务分类" width="160">
+                  <template #default="{ row }">{{ categoryLabel(row.scopeValue) }}</template>
+                </el-table-column>
+                <el-table-column label="归属部门" min-width="220">
+                  <template #default="{ row }">
+                    <el-select :model-value="row.departmentId" size="small" style="width: 100%; max-width: 320px;" @change="(v) => onDeptChange(row, v)">
+                      <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="90">
+                  <template #default="{ row }">
+                    <el-button size="small" type="danger" text @click="removeRule(row)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div v-if="unmappedCategories.length" class="ui-inline-form" style="margin-top: 10px;">
+              <el-select v-model="newCategoryRule.scopeValue" placeholder="选择分类" size="small" style="width: 160px;">
+                <el-option v-for="c in unmappedCategories" :key="c.code" :label="c.name" :value="c.code" />
+              </el-select>
+              <el-select v-model="newCategoryRule.departmentId" placeholder="选择部门" size="small" style="width: 200px;">
                 <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
               </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="90">
-            <template #default="{ row }">
-              <el-button size="small" type="danger" text @click="removeRule(row)">删除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div v-if="unmappedCategories.length" style="display:flex; gap:8px; margin-bottom: 24px; max-width: 720px;">
-          <el-select v-model="newCategoryRule.scopeValue" placeholder="选择分类" size="small" style="width:160px;">
-            <el-option v-for="c in unmappedCategories" :key="c.code" :label="c.name" :value="c.code" />
-          </el-select>
-          <el-select v-model="newCategoryRule.departmentId" placeholder="选择部门" size="small" style="width:200px;">
-            <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
-          </el-select>
-          <el-button size="small" type="primary" plain @click="addCategoryRule">+ 添加分类规则</el-button>
-        </div>
+              <el-button size="small" type="primary" plain @click="addCategoryRule">+ 添加分类规则</el-button>
+            </div>
+          </div>
 
-        <h3 style="margin: 0 0 10px; font-size: 14px;">省份规则</h3>
-        <el-table :data="regionRules" size="small" border style="margin-bottom: 12px; max-width: 720px;">
-          <el-table-column label="省份" width="200">
-            <template #default="{ row }">{{ row.scopeValue }}</template>
-          </el-table-column>
-          <el-table-column label="归属部门" width="220">
-            <template #default="{ row }">
-              <el-select :model-value="row.departmentId" size="small" style="width: 100%;" @change="(v) => onDeptChange(row, v)">
+          <div class="ui-card">
+            <div class="ui-card-head">省份规则</div>
+            <div class="ui-table-wrap">
+              <el-table :data="regionRules" size="small" style="width: 100%;">
+                <el-table-column label="省份" width="200">
+                  <template #default="{ row }">{{ row.scopeValue }}</template>
+                </el-table-column>
+                <el-table-column label="归属部门" min-width="220">
+                  <template #default="{ row }">
+                    <el-select :model-value="row.departmentId" size="small" style="width: 100%; max-width: 320px;" @change="(v) => onDeptChange(row, v)">
+                      <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="90">
+                  <template #default="{ row }">
+                    <el-button size="small" type="danger" text @click="removeRule(row)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+            <div class="ui-inline-form" style="margin-top: 10px;">
+              <el-select v-model="newRule.scopeValue" placeholder="选择省份" size="small" filterable clearable style="width: 200px;">
+                <el-option v-for="p in unmappedProvinces" :key="p" :label="p" :value="p" />
+              </el-select>
+              <el-select v-model="newRule.departmentId" placeholder="选择部门" size="small" style="width: 200px;">
                 <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
               </el-select>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="90">
-            <template #default="{ row }">
-              <el-button size="small" type="danger" text @click="removeRule(row)">删除</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <div style="display:flex; gap:8px; align-items:center; max-width: 720px;">
-          <el-select v-model="newRule.scopeValue" placeholder="选择省份" size="small" filterable clearable style="width:200px;">
-            <el-option v-for="p in unmappedProvinces" :key="p" :label="p" :value="p" />
-          </el-select>
-          <el-select v-model="newRule.departmentId" placeholder="选择部门" size="small" style="width:200px;">
-            <el-option v-for="d in departments" :key="d.id" :label="d.name" :value="d.id" />
-          </el-select>
-          <el-button size="small" type="primary" plain @click="addRegionRule">+ 添加省份规则</el-button>
-          <span style="font-size:12px; color:#909399;">未映射省份的项目/合同仅管理员、财务、公司领导可见</span>
+              <el-button size="small" type="primary" plain @click="addRegionRule">+ 添加省份规则</el-button>
+              <span class="ui-small ui-muted">未映射省份的项目/合同仅管理员、财务、公司领导可见</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -8045,7 +8187,7 @@ app.component('admin-archive-page', {
                     全选本项附件
                   </el-checkbox>
                 </div>
-                <div v-if="getRowFiles(row).length === 0 && !isRowFilesLoading(row)" style="color: #909399;">
+                <div v-if="getRowFiles(row).length === 0 && !isRowFilesLoading(row)" style="color: var(--color-text-muted);">
                   暂无附件
                 </div>
                 <div
@@ -8060,7 +8202,7 @@ app.component('admin-archive-page', {
                   />
                   <el-tag size="small" type="info">{{ getDocTypeLabel(file.doc_type) }}</el-tag>
                   <span>{{ file.file_name }}</span>
-                  <span v-if="!file.has_file" style="color: #f56c6c; font-size: 12px;">文件不可用</span>
+                  <span v-if="!file.has_file" style="color: var(--color-danger); font-size: 12px;">文件不可用</span>
                 </div>
               </div>
             </template>
@@ -8391,7 +8533,10 @@ app.component('admin-users-page', {
   },
   template: `
     <div class="page-container">
-      <div style="padding: 20px;" v-loading="loading">
+      <div class="page-head">
+        <div class="page-desc">部门、角色与用户账号管理</div>
+      </div>
+      <div class="ui-content" v-loading="loading">
         <el-tabs v-model="activeTab" @tab-change="onTabChange">
           <!-- 部门管理 -->
           <el-tab-pane label="部门管理" name="departments">
@@ -8405,8 +8550,8 @@ app.component('admin-users-page', {
               <el-table-column prop="sortOrder" label="排序" width="80" />
               <el-table-column label="操作" width="180">
                 <template #default="{ row }">
-                  <el-button size="small" @click="openDeptDialog(row)">编辑</el-button>
-                  <el-button size="small" type="danger" @click="deleteDepartment(row)">删除</el-button>
+                  <el-button size="small" type="primary" text @click="openDeptDialog(row)">编辑</el-button>
+                  <el-button size="small" type="danger" text @click="deleteDepartment(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -8430,8 +8575,8 @@ app.component('admin-users-page', {
               </el-table-column>
               <el-table-column label="操作" width="180">
                 <template #default="{ row }">
-                  <el-button size="small" @click="openRoleDialog(row)">编辑</el-button>
-                  <el-button size="small" type="danger" :disabled="row.code === 'admin'" @click="deleteRole(row)">删除</el-button>
+                  <el-button size="small" type="primary" text @click="openRoleDialog(row)">编辑</el-button>
+                  <el-button size="small" type="danger" text :disabled="row.code === 'admin'" @click="deleteRole(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -8462,9 +8607,9 @@ app.component('admin-users-page', {
               </el-table-column>
               <el-table-column label="操作" width="260">
                 <template #default="{ row }">
-                  <el-button size="small" @click="openUserDialog(row)">编辑</el-button>
-                  <el-button size="small" @click="openResetPwdDialog(row)">重置密码</el-button>
-                  <el-button size="small" type="danger" @click="deleteUser(row)">删除</el-button>
+                  <el-button size="small" type="primary" text @click="openUserDialog(row)">编辑</el-button>
+                  <el-button size="small" type="primary" text @click="openResetPwdDialog(row)">重置密码</el-button>
+                  <el-button size="small" type="danger" text @click="deleteUser(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>

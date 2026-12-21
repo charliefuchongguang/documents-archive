@@ -17,23 +17,23 @@ window.API = {
   },
 
   /**
-   * 调用 DeepSeek API（通过后端代理）
+   * 调用阿里百炼模型（通过后端代理）
    * @param {string} prompt - 用户提示词
    * @param {Object} [options] - 可选参数 { model, jsonMode }
    * @returns {Promise<Object|string>} 解析后的 JSON 对象或文本
    */
-  async callDeepSeek(prompt, options = {}) {
+  async callModel(prompt, options = {}) {
     const result = await Http.post('/extract', { prompt, options });
     return result.data;
   },
 
   /**
-   * 测试 DeepSeek 连接（通过后端代理）
+   * 测试阿里百炼模型连接（通过后端代理）
    * @returns {Promise<{success: boolean, message: string}>}
    */
   async testConnection() {
     try {
-      await this.callDeepSeek('请回复"连接成功"', { jsonMode: false });
+      await this.callModel('请回复"连接成功"', { jsonMode: false });
       return { success: true, message: '连接成功' };
     } catch (error) {
       return { success: false, message: error.message };
