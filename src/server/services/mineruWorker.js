@@ -7,6 +7,7 @@ const path = require('path');
 const AdmZip = require('adm-zip');
 const config = require('../config');
 const mineruClient = require('./mineruClient');
+const mineruOfficialClient = require('./mineruOfficialClient');
 const mineruDao = require('../database/mineruDao');
 const logger = require('../utils/logger');
 
@@ -110,26 +111,41 @@ async function processOne(row, resume = false) {
 
   try {
     const pdfPath = String(row.file_abs_path || '');
+    const provider = row.provider === 'official' ? 'official' : 'local';
+    const client = provider === 'official' ? mineruOfficialClient : mineruClient;
     let mineruTaskId = String(row.mineru_task_id || '').trim();
 
     if (!resume || !mineruTaskId) {
       try {
-        const data = await mineruClient.submitTask(pdfPath);
+        const data = provider === 'official'
+          ? await client.submitTask(pdfPath, { dataId: taskId })
+          : await client.submitTask(pdfPath);
         mineruTaskId = String(data.task_id || '').trim();
         const statusStr = data.status != null ? String(data.status) : null;
         if (!mineruTaskId) {
-          failTask(taskId, `上传成功但无 task_id: ${mineruClient.remarkFromPayload(data)}`, statusStr);
+          failTask(taskId, `上传成功但无 task_id: ${client.remarkFromPayload(data)}`, statusStr);
           return;
         }
         mineruDao.update(taskId, {
           mineru_task_id: mineruTaskId,
           mineru_status: statusStr,
           queue_status: 'running',
-          remark: mineruClient.remarkFromPayload(data),
+          remark: client.remarkFromPayload(data),
           has_error: 0,
         });
-        logger.info('MinerU队列', `已提交 mineru_task_id=${mineruTaskId.slice(0, 8)}`, { taskId: taskId.slice(0, 8) });
+        logger.info('MinerU队列', `已提交 ${provider} mineru_task_id=${mineruTaskId.slice(0, 8)}`, { taskId: taskId.slice(0, 8) });
       } catch (exc) {
+        if (provider === 'official') {
+          logger.warn('MinerU队列', `官方服务提交失败，回退内网 MinerU: ${exc.message}`, { taskId: taskId.slice(0, 8) });
+          mineruDao.update(taskId, {
+            provider: 'local',
+            queue_status: 'queued',
+            mineru_task_id: null,
+            mineru_status: null,
+            remark: `MinerU 官方服务提交失败，已回退内网 MinerU: ${String(exc.message).slice(0, 500)}`,
+          });
+          return;
+        }
         failTask(taskId, `上传 MinerU 失败: ${exc.message}`);
         return;
       }
@@ -147,9 +163,9 @@ async function processOne(row, resume = false) {
 
       let data;
       try {
-        data = await mineruClient.getTaskStatus(mineruTaskId);
+        data = await client.getTaskStatus(mineruTaskId);
       } catch (exc) {
-        logger.warn('MinerU队列', `查询状态失败 task=${taskId.slice(0, 8)}: ${exc.message}`);
+        logger.warn('MinerU队列', `查询状态失败 task=${taskId.slice(0, 8)}(${provider}): ${exc.message}`);
         await sleep(pollInterval);
         continue;
       }
@@ -158,7 +174,7 @@ async function processOne(row, resume = false) {
       const err = data.error;
       mineruDao.update(taskId, {
         mineru_status: statusStr || null,
-        remark: mineruClient.remarkFromPayload(data),
+        remark: client.remarkFromPayload(data),
       });
 
       if (err) {
@@ -180,7 +196,7 @@ async function processOne(row, resume = false) {
     const resultMdPath = path.join(pdfDir, 'result.md');
 
     try {
-      await mineruClient.downloadResultZip(mineruTaskId, zipPath);
+      await client.downloadResultZip(mineruTaskId, zipPath);
 
       if (fs.existsSync(extractDir)) {
         fs.rmSync(extractDir, { recursive: true, force: true });
@@ -209,14 +225,15 @@ async function processOne(row, resume = false) {
         document_text: markdown,
         remark: JSON.stringify({
           mineru_task_id: mineruTaskId,
+          provider,
           result_zip_path: zipPath,
           md_path: resultMdPath,
           source_md: chosenMd,
-          api_version: config.mineru.apiVersion || '4',
+          api_version: provider === 'official' ? 'official-v4' : (config.mineru.apiVersion || '4'),
         }),
         finished_at: mineruDao.utcNow(),
       });
-      logger.info('MinerU队列', `完成 zip=${path.basename(zipPath)} mdLen=${markdown.length}`, {
+      logger.info('MinerU队列', `完成(${provider}) zip=${path.basename(zipPath)} mdLen=${markdown.length}`, {
         taskId: taskId.slice(0, 8),
       });
     } catch (exc) {

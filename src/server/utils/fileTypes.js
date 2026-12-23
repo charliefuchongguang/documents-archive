@@ -59,6 +59,37 @@ const STORE_ONLY_DOC_TYPES = [
   'consult_archive_stats'
 ];
 
+/**
+ * 公告/公示等公开信息文档类型：优先调用 MinerU 官方服务解析，缓解内网 MinerU 压力
+ * - 招标公告截图 / 中标公示 / 结果公告（招标代理类）
+ * - 资格预审公告 / 咨询比选公告（部分类型当前为仅存储，保留以备后续开放转换）
+ */
+const OFFICIAL_MINERU_DOC_TYPES = [
+  'tender_notice',
+  'win_public',
+  'win_result',
+  'prequal_notice',
+  'consult_comparison_notice'
+];
+
+/** MinerU 官方 API 支持的文件扩展名（公告/公示常用格式） */
+const OFFICIAL_MINERU_EXTS = [
+  '.pdf', '.jpg', '.jpeg', '.png', '.jp2', '.webp', '.gif', '.bmp',
+  '.doc', '.docx', '.ppt', '.pptx'
+];
+
+/**
+ * 是否应走 MinerU 官方服务（公开信息类文档且扩展名受官方支持）
+ * @param {string} docType
+ * @param {string} [fileName]
+ * @returns {boolean}
+ */
+function shouldUseOfficialMineru(docType, fileName = '') {
+  if (!OFFICIAL_MINERU_DOC_TYPES.includes(String(docType || ''))) return false;
+  if (!fileName) return true;
+  return OFFICIAL_MINERU_EXTS.includes(getExt(fileName));
+}
+
 const ALLOWED_EXTS = [...MINERU_EXTS, ...TEXT_EXTS, ...STORE_ONLY_EXTS];
 
 /** 前端 input accept 属性值 */
@@ -151,6 +182,8 @@ module.exports = {
   TEXT_EXTS,
   STORE_ONLY_EXTS,
   STORE_ONLY_DOC_TYPES,
+  OFFICIAL_MINERU_DOC_TYPES,
+  OFFICIAL_MINERU_EXTS,
   ALLOWED_EXTS,
   ACCEPT_ATTR,
   MIME_BY_EXT,
@@ -162,5 +195,6 @@ module.exports = {
   isExtractable,
   isStoreOnly,
   isStoreOnlyUpload,
+  shouldUseOfficialMineru,
   guessMimeType
 };

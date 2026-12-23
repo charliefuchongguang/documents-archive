@@ -34,6 +34,12 @@ function toCents(wan) {
   return Math.round(n * 1000000);
 }
 
+function toCentsFromYuan(yuan) {
+  const n = Number(yuan);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(n * 100);
+}
+
 function fromCents(cents) {
   const n = Number(cents) || 0;
   return Number((n / 1000000).toFixed(4));
@@ -81,6 +87,7 @@ function mapFlow(row, categoryMap) {
     categoryName: cat ? cat.name : row.category_key,
     summaryScope: cat ? cat.summaryScope : '',
     amountCents: Number(row.amount_cents) || 0,
+    amountYuan: Number((Number(row.amount_cents) / 100).toFixed(2)),
     amountWan: fromCents(row.amount_cents),
     occurDate: row.occur_date,
     remark: row.remark || '',
@@ -198,7 +205,7 @@ function getProjectFinance(projectId) {
 /**
  * 新增一笔流水（只追加；不提供修改/删除）
  */
-function createFlow({ projectId, flowType, categoryKey, amountWan, occurDate, remark = '', user = {} }) {
+function createFlow({ projectId, flowType, categoryKey, amountWan, amountYuan, occurDate, remark = '', user = {} }) {
   const db = getDb();
   const type = String(flowType || '').trim();
   if (!Object.values(FLOW_TYPES).includes(type)) {
@@ -211,9 +218,10 @@ function createFlow({ projectId, flowType, categoryKey, amountWan, occurDate, re
   if (!cat.flowTypes.includes(type)) {
     throw Object.assign(new Error(`费用类别「${cat.name}」不适用于${FLOW_TYPE_LABELS[type] || type}`), { status: 400 });
   }
-  const cents = toCents(amountWan);
+  const hasYuan = amountYuan !== undefined && amountYuan !== null && String(amountYuan).trim() !== '';
+  const cents = hasYuan ? toCentsFromYuan(amountYuan) : toCents(amountWan);
   if (cents === null || cents <= 0) {
-    throw Object.assign(new Error('金额必须为大于 0 的数字（万元）'), { status: 400 });
+    throw Object.assign(new Error('金额必须为大于 0 的数字'), { status: 400 });
   }
   const dateStr = normalizeDateStr(occurDate || todayStr());
   if (!dateStr) {

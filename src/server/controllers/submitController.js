@@ -32,6 +32,7 @@ const DOC_TYPE_LABELS = {
   tender_doc: '招标文件',
   win_notice: '中标通知书',
   win_public: '中标公示',
+  win_result: '结果公告',
   evaluation: '履约评价',
   contract: '代理服务合同',
   bid_eval_report: '评标报告',

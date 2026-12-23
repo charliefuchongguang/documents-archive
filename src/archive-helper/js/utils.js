@@ -10,9 +10,10 @@
  * 拟承接/申请书/实施情况/任务书/其它附件仅存储
  */
 const COST_DOC_TYPES = {
+  // 履约合同上传置于最前
+  cost_contract: { label: '造价咨询合同', required: true },
   cost_project_intake: { label: '拟承接项目情况表', required: false, batchSelectable: false, storeOnly: true },
   cost_application: { label: '委托咨询申请书', required: false, batchSelectable: false, storeOnly: true },
-  cost_contract: { label: '造价咨询合同', required: true },
   cost_implementation: { label: '实施项目情况表', required: false, batchSelectable: false, storeOnly: true },
   cost_task_book: { label: '造价咨询项目任务书', required: false, batchSelectable: false, storeOnly: true },
   cost_raw_material: { label: '造价咨询业务原始资料', required: true },
@@ -32,12 +33,13 @@ const COST_DOC_TYPE_CODES = Object.keys(COST_DOC_TYPES);
  * win_public / win_notice / evaluation / handover_list / other_attach 与招标类共用编码
  */
 const CONSULT_DOC_TYPES = {
+  // 履约合同上传置于最前
+  consult_contract: { label: '委托咨询合同', required: true },
   consult_comparison_doc: { label: '咨询比选文件', required: true },
   consult_comparison_apply: { label: '比选申请文件', required: true, batchSelectable: false, storeOnly: true },
   consult_comparison_notice: { label: '比选公告', required: true, batchSelectable: false, storeOnly: true },
   win_public: { label: '中标公示', required: true },
   win_notice: { label: '中标通知书', required: true },
-  consult_contract: { label: '委托咨询合同', required: true },
   consult_early_work: { label: '前期工作及批复（如工可报告及批复等）', required: false },
   consult_process: { label: '过程文件（咨询报告、汇报文件等）', required: true, batchSelectable: false, storeOnly: true },
   consult_report_record: { label: '咨询报告编写记录表', required: true },
@@ -83,7 +85,8 @@ const COST_FIELD_KEYS = [
   'entrustDate',
   'projectManager',
   'techManager',
-  'otherMembers'
+  'otherMembers',
+  'paymentTerms'
 ];
 
 /** 造价项目字段展示名（对齐统计表 A–P 列） */
@@ -102,7 +105,8 @@ const COST_FIELD_LABELS = {
   entrustDate: '合同日期',
   projectManager: '项目负责人',
   techManager: '技术负责人',
-  otherMembers: '其他人员'
+  otherMembers: '其他人员',
+  paymentTerms: '回款条款'
 };
 
 window.Utils = {
@@ -143,7 +147,9 @@ window.Utils = {
    * batchSelectable: false 表示一键提取分类复选框永久禁用
    */
   DOC_TYPES: {
-    // 项目前期工作即可上传的材料放在最前面，方便前期先行归档
+    // 履约合同上传置于最前
+    contract: { label: '代理服务合同', required: true },
+    // 项目前期工作即可上传的材料紧跟其后，方便前期先行归档
     // 批复（工可/初步设计/施工图审批）作为前期材料，可选上传，不强制必传
     approval: { label: '批复（工可/初步设计/施工图审批）', required: false, batchSelectable: false, storeOnly: true },
     prequal_notice: { label: '资格预审公告', required: false, batchSelectable: false, storeOnly: true },
@@ -153,10 +159,10 @@ window.Utils = {
     tender_notice: { label: '招标公告截图', required: true },
     tender_doc: { label: '招标文件', required: true },
     win_notice: { label: '中标通知书', required: true },
-    win_public: { label: '中标公示', required: true },
+    win_public: { label: '中标公示', required: false },
+    win_result: { label: '结果公告', required: true },
     // 2026-10-25: 履约评价、交接清单部分项目天然缺失，改为非必传
     evaluation: { label: '履约评价', required: false },
-    contract: { label: '代理服务合同', required: true },
     // 2026-08-27: 评标报告、交接清单 — 整类仅存（不转 MD、不提取）
     bid_eval_report: { label: '评标报告', required: true, batchSelectable: false, storeOnly: true },
     handover_list: { label: '交接清单', required: false, batchSelectable: false, storeOnly: true },
@@ -416,6 +422,8 @@ window.Utils = {
     { key: 'roadLevel', label: '道路等级', group: 'tender', type: 'enum', enumKey: 'roadLevel', required: false, allowCreate: true },
     { key: 'totalInvestment', label: '项目总投资（万元）', group: 'overview', type: 'number', required: false },
     { key: 'projectOverview', label: '项目概况', group: 'overview', type: 'textarea', required: false },
+    // 公告中项目概况后面通常出现的采购内容/招标内容/工作内容（多标段时按标段分别填写）
+    { key: 'procurementContent', label: '采购/招标/工作内容', group: 'overview', type: 'textarea', required: false },
     { key: 'contractName', label: '合同名称', group: 'contract', type: 'text', required: false },
     // 造价咨询项目专用：统计表 L 列（咨询项目同样展示「委托单位」）
     { key: 'clientUnit', label: '委托单位', group: 'contract', type: 'text', required: false, costOnly: true, alsoConsult: true },
@@ -427,15 +435,8 @@ window.Utils = {
     { key: 'feePayer', label: '向谁收费', group: 'contract', type: 'text', required: false },
     { key: 'feeRate', label: '费率/打折', group: 'contract', type: 'text', required: false },
     { key: 'isEstimated', label: '金额是否估算', group: 'contract', type: 'text', required: false },
-    { key: 'paymentRatio1', label: '第1期比例(%)', group: 'contract', type: 'number', required: false },
-    { key: 'paymentAmount1', label: '第1期金额（万元）', group: 'contract', type: 'number', required: false },
-    { key: 'paymentNote1', label: '第1期说明', group: 'contract', type: 'text', required: false },
-    { key: 'paymentRatio2', label: '第2期比例(%)', group: 'contract', type: 'number', required: false },
-    { key: 'paymentAmount2', label: '第2期金额（万元）', group: 'contract', type: 'number', required: false },
-    { key: 'paymentNote2', label: '第2期说明', group: 'contract', type: 'text', required: false },
-    { key: 'paymentRatio3', label: '第3期比例(%)', group: 'contract', type: 'number', required: false },
-    { key: 'paymentAmount3', label: '第3期金额（万元）', group: 'contract', type: 'number', required: false },
-    { key: 'paymentNote3', label: '第3期说明', group: 'contract', type: 'text', required: false },
+    // 不固化期数：完整摘录合同回款条款原文，由项目看板分析生成回款分期
+    { key: 'paymentTerms', label: '回款条款', group: 'contract', type: 'textarea', required: false },
     { key: 'projectManager', label: '项目负责人', group: 'contract', type: 'text', required: false },
     { key: 'techManager', label: '技术负责人', group: 'contract', type: 'text', required: false },
     { key: 'otherMembers', label: '其他参与人员', group: 'contract', type: 'text', required: false },

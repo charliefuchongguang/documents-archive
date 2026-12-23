@@ -62,6 +62,7 @@ function createFlow(req, res) {
       flowType: req.body?.flowType,
       categoryKey: req.body?.categoryKey,
       amountWan: req.body?.amountWan,
+      amountYuan: req.body?.amountYuan,
       occurDate: req.body?.occurDate,
       remark: req.body?.remark,
       user: { userid: userId, name: req.user?.name || '' }
@@ -141,7 +142,7 @@ function deleteCategory(req, res) {
 
 /**
  * 批量导入流水（辅助路径，走同一套校验）
- * body: { rows: [{ projectNo|项目编号, projectName|项目名称, flowType|发生类型, categoryKey|费用类别, amountWan|金额(万元), occurDate|发生日期, remark|备注 }] }
+ * body: { rows: [{ projectNo|项目编号, projectName|项目名称, flowType|发生类型, categoryKey|费用类别, amountYuan|金额(元)（兼容旧 amountWan|金额(万元)）, occurDate|发生日期, remark|备注 }] }
  */
 function importFlows(req, res) {
   try {
@@ -181,11 +182,17 @@ function importFlows(req, res) {
         const cat = categories.find((c) => c.key === catRaw || c.name === catRaw);
         if (!cat) throw new Error(`未知费用类别（${catRaw || '未填'}）`);
 
+        let amountYuan = pick(row, ['amountYuan', '金额(元)', '金额（元）']);
+        let amountWan = pick(row, ['amountWan', '金额(万元)', '金额（万元）']);
+        if (String(amountYuan).trim() === '' && String(amountWan).trim() === '') {
+          amountYuan = pick(row, ['金额']);
+        }
         financeService.createFlow({
           projectId: project.id,
           flowType,
           categoryKey: cat.key,
-          amountWan: pick(row, ['amountWan', '金额(万元)', '金额（万元）', '金额']),
+          amountYuan,
+          amountWan,
           occurDate: pick(row, ['occurDate', '发生日期', '日期']),
           remark: pick(row, ['remark', '备注']),
           user: { userid: userId, name: req.user?.name || '' }

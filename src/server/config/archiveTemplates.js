@@ -146,6 +146,7 @@ const TEMPLATE_DEFS = {
         keywords: ['中标候选人公示', '候选人公示', '中标公示']
       }),
       item('win_result_public', '中标结果公告', 290, {
+        docTypes: ['win_result'],
         keywords: ['中标结果公告', '结果公告']
       }),
       item('win_notice', '中标通知书', 310, {
@@ -218,7 +219,7 @@ const TEMPLATE_DEFS = {
         keywords: ['评标结果确认', '结果确认']
       }),
       item('win_result_public', '网页版中标结果公告', 290, {
-        docTypes: ['win_public'],
+        docTypes: ['win_result'],
         keywords: ['中标结果公告', '结果公告', '中标公告']
       }),
       item('win_notice', '中标通知书', 310, {

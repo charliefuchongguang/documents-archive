@@ -2822,7 +2822,9 @@ app.component('project-page', {
 
         await DB.updateFileStatus(fileId, 'extracting');
         await this.loadFiles();
-        const result = await Extract.extractFromDocument(docType, file.content);
+        const result = await Extract.extractFromDocument(docType, file.content, {
+          categoryCode: (this.project && (this.project.categoryCode || this.project.category_code)) || 'tender'
+        });
         await DB.updateFileExtracted(fileId, result);
         this.mergedResult = await Extract.mergeExtractedData(this.projectId, { preferExtracted: true });
         await this.loadFiles();
@@ -2833,7 +2835,7 @@ app.component('project-page', {
           await this.autoDetectSegments();
           await this.autoAssignFileSegments(fileId);
         } else if (this.segments.length > 1 &&
-          (docType === 'win_public' || docType === 'evaluation')) {
+          (docType === 'win_public' || docType === 'win_result' || docType === 'evaluation')) {
           await this.autoAssignFileSegments(fileId);
         }
       } catch (error) {
@@ -3165,7 +3167,7 @@ app.component('project-page', {
      */
     async _uploadFolderItem(item) {
       const segNo = (this.isMultiSegment && (
-        item.docType === 'win_notice' || item.docType === 'win_public' || item.docType === 'evaluation'
+        item.docType === 'win_notice' || item.docType === 'win_public' || item.docType === 'win_result' || item.docType === 'evaluation'
       ))
         ? (item.segmentNo || 0)
         : 0;
@@ -3477,6 +3479,7 @@ app.component('project-page', {
       const winFiles = [
         ...(this.files['win_notice'] || []),
         ...(this.files['win_public'] || []),
+        ...(this.files['win_result'] || []),
         ...(this.files['evaluation'] || [])
       ].filter(f => {
         if (!f || (f.status !== 'done' && f.status !== 'success')) return false;
@@ -3769,7 +3772,7 @@ app.component('project-page', {
                   <div class="file-row-name">
                     <span class="file-name-text" :title="fileItem.filename">{{ fileItem.filename }}</span>
                     <el-select
-                      v-if="isMultiSegment && (docType === 'win_notice' || docType === 'evaluation')"
+                      v-if="isMultiSegment && (docType === 'win_notice' || docType === 'win_public' || docType === 'win_result' || docType === 'evaluation' || docType === 'tender_notice')"
                       :model-value="fileItem.segmentNo"
                       size="small"
                       placeholder="选择标段"
@@ -4115,7 +4118,7 @@ app.component('project-page', {
           <el-table-column v-if="isMultiSegment" label="标段" width="150">
             <template #default="{ row }">
               <el-select
-                v-if="row.docType === 'win_notice' || row.docType === 'win_public' || row.docType === 'evaluation'"
+                v-if="row.docType === 'win_notice' || row.docType === 'win_public' || row.docType === 'win_result' || row.docType === 'evaluation'"
                 v-model="row.segmentNo"
                 size="small"
                 placeholder="标段"
@@ -4244,6 +4247,7 @@ app.component('project-page', {
 /** 标段特有字段：这些字段按标段独立编辑，其余为共享字段 */
 const SEGMENT_FIELDS = [
   'projectName',
+  'procurementContent',
   'entrustAmount',
   'winAmount',
   'winUnit',
@@ -5496,7 +5500,7 @@ app.component('review-page', {
                 <span v-if="isMultiSegment" style="font-weight: bold;">{{ seg.name || ('标段' + (idx + 1)) }}</span>
                 <span v-else style="font-weight: bold;">单标段</span>
               </template>
-              <el-form label-position="left" label-width="140px">
+              <el-form label-position="left" label-width="160px">
                 <el-form-item v-for="field in segmentFieldDefs" :key="field.key">
                   <template #label>
                     <span>{{ field.label }}</span>
@@ -5534,6 +5538,15 @@ app.component('review-page', {
                   >
                     <el-option v-for="opt in getEnumOptions(field.enumKey, segmentFormData[idx] && segmentFormData[idx][field.key])" :key="opt" :label="opt" :value="opt" />
                   </el-select>
+                  <el-input
+                    v-else-if="field.type === 'textarea'"
+                    :model-value="segmentFormData[idx] && segmentFormData[idx][field.key]"
+                    @update:model-value="setSegmentFieldValue(idx, field.key, $event)"
+                    type="textarea"
+                    :rows="3"
+                    :placeholder="'请输入' + field.label"
+                    :disabled="isFormLocked"
+                  />
                   <el-input
                     v-else-if="field.type === 'number'"
                     :model-value="segmentFormData[idx] && segmentFormData[idx][field.key]"
@@ -5775,15 +5788,7 @@ function emptyContractForm() {
     feePayer: '',
     feeRate: '',
     isEstimated: false,
-    paymentRatio1: '',
-    paymentAmount1: '',
-    paymentNote1: '',
-    paymentRatio2: '',
-    paymentAmount2: '',
-    paymentNote2: '',
-    paymentRatio3: '',
-    paymentAmount3: '',
-    paymentNote3: ''
+    paymentTerms: ''
   };
 }
 
@@ -5818,15 +5823,7 @@ function contractFormFromDetail(detail) {
     feePayer: detail.feePayer || '',
     feeRate: detail.feeRate || '',
     isEstimated: !!detail.isEstimated,
-    paymentRatio1: detail.paymentRatio1 == null ? '' : detail.paymentRatio1,
-    paymentAmount1: detail.paymentAmount1 == null ? '' : detail.paymentAmount1,
-    paymentNote1: detail.paymentNote1 || '',
-    paymentRatio2: detail.paymentRatio2 == null ? '' : detail.paymentRatio2,
-    paymentAmount2: detail.paymentAmount2 == null ? '' : detail.paymentAmount2,
-    paymentNote2: detail.paymentNote2 || '',
-    paymentRatio3: detail.paymentRatio3 == null ? '' : detail.paymentRatio3,
-    paymentAmount3: detail.paymentAmount3 == null ? '' : detail.paymentAmount3,
-    paymentNote3: detail.paymentNote3 || '',
+    paymentTerms: detail.paymentTerms || '',
     contractFileId: ''
   };
 }
@@ -5942,6 +5939,7 @@ app.component('admin-contract-ledger-page', {
     },
     paymentSummary(row) {
       if (!row) return '—';
+      if (row.paymentTerms && String(row.paymentTerms).trim()) return String(row.paymentTerms).trim();
       const parts = [];
       [1, 2, 3].forEach((i) => {
         const amt = row['paymentAmount' + i];
@@ -6009,11 +6007,7 @@ app.component('admin-contract-ledger-page', {
         if (ex.feePayer) this.form.feePayer = ex.feePayer;
         if (ex.feeRate) this.form.feeRate = ex.feeRate;
         if (ex.isEstimated) this.form.isEstimated = ex.isEstimated === '是';
-        for (let i = 1; i <= 3; i += 1) {
-          if (ex['paymentRatio' + i] != null) this.form['paymentRatio' + i] = ex['paymentRatio' + i];
-          if (ex['paymentAmount' + i] != null) this.form['paymentAmount' + i] = ex['paymentAmount' + i];
-          if (ex['paymentNote' + i] != null) this.form['paymentNote' + i] = ex['paymentNote' + i];
-        }
+        if (ex.paymentTerms) this.form.paymentTerms = ex.paymentTerms;
         ElMessage.success('合同已解析并回填回款条款，请核对后保存');
       } catch (error) {
         ElMessage.error(error && error.message ? error.message : '合同提取失败');
@@ -6137,7 +6131,7 @@ app.component('admin-contract-ledger-page', {
                 <span>{{ row.name }}</span>
                 <el-tag v-if="row.isFramework" size="small" type="warning" effect="plain">框架</el-tag>
                 <el-tag v-if="row.isPayment" size="small" type="danger" effect="plain">付款</el-tag>
-                <el-tag v-if="row.isProcedural" size="small" type="info" effect="plain">程序</el-tag>
+                <el-tag v-if="row.isProcedural" size="small" type="info" effect="plain" title="承继合同：从PPP咨询合同中约定，新项目公司成立后所签订的合同，仅作为标签使用">承继</el-tag>
                 <el-tag v-if="row.parentContractId" size="small" type="info">子合同</el-tag>
                 <el-tag v-if="row.source === 'legacy'" size="small" type="info">历史</el-tag>
               </div>
@@ -6181,6 +6175,7 @@ app.component('admin-contract-ledger-page', {
           <el-table-column prop="archiveDate" label="存档日期" width="118">
             <template #default="{ row }">{{ row.archiveDate || '—' }}</template>
           </el-table-column>
+          <!-- 汇总纳税功能暂时停用（以后用不到）
           <el-table-column label="汇总纳税" width="92" align="center">
             <template #default="{ row }">
               <el-tag size="small" :type="row.isConsolidatedTax ? 'success' : 'info'">
@@ -6188,6 +6183,7 @@ app.component('admin-contract-ledger-page', {
               </el-tag>
             </template>
           </el-table-column>
+          -->
           <el-table-column label="操作" width="140" fixed="right">
             <template #default="{ row }">
               <div class="table-actions">
@@ -6222,17 +6218,18 @@ app.component('admin-contract-ledger-page', {
           <span v-if="legacyIssueText(editingContract)">；异常：{{ legacyIssueText(editingContract) }}</span>
         </div>
 
-        <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">
           <el-upload
             :show-file-list="false"
             :http-request="handleContractFileExtract"
             :disabled="extractingClauses"
             accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.pptx,.xlsx,.html,.htm"
           >
-            <el-button size="small" :loading="extractingClauses">上传合同并提取回款条款</el-button>
+            <el-button type="primary" size="small" :loading="extractingClauses">上传合同并提取回款条款</el-button>
           </el-upload>
           <span style="font-size:12px; color:var(--color-text-muted);">解析后自动回填合同信息与回款条款，核对后保存；与项目归档侧提取互相独立</span>
         </div>
+        <el-divider style="margin: 8px 0 16px;" />
 
         <el-form label-width="118px" class="contract-form-grid">
           <el-form-item label="合同名称" required class="is-full">
@@ -6286,16 +6283,13 @@ app.component('admin-contract-ledger-page', {
           <el-form-item label="金额估算">
             <el-switch v-model="form.isEstimated" active-text="估算" inactive-text="据实" />
           </el-form-item>
-          <el-form-item v-for="i in [1, 2, 3]" :key="'pay' + i" :label="'第 ' + i + ' 期'">
-            <div style="display:flex; gap:6px; width:100%;">
-              <el-input v-model="form['paymentRatio' + i]" type="number" placeholder="比例%">
-                <template #append>%</template>
-              </el-input>
-              <el-input v-model="form['paymentAmount' + i]" type="number" placeholder="金额（万元）">
-                <template #append>万</template>
-              </el-input>
-              <el-input v-model="form['paymentNote' + i]" placeholder="说明（选填）" />
-            </div>
+          <el-form-item label="回款条款" class="is-full">
+            <el-input
+              v-model="form.paymentTerms"
+              type="textarea"
+              :rows="3"
+              placeholder="按合同原文填写回款/付款条款，如：合同签订后支付30%，提交成果后支付50%，验收合格后支付20%"
+            />
           </el-form-item>
           <el-form-item label="合同日期">
             <el-input v-model="form.contractDateRaw" placeholder="如 2022 / 2022-03 / 2022-03-10" />
@@ -6339,16 +6333,23 @@ app.component('admin-contract-ledger-page', {
           <el-form-item label="合同内容" class="is-full">
             <el-input v-model="form.contractContent" type="textarea" :rows="3" placeholder="合同内容/服务范围" />
           </el-form-item>
+          <!-- 汇总纳税功能暂时停用（以后用不到）
           <el-form-item label="汇总纳税">
             <el-switch v-model="form.isConsolidatedTax" active-text="是" inactive-text="否" />
           </el-form-item>
+          -->
           <el-form-item label="付款类合同">
             <el-switch v-model="form.isPayment" />
           </el-form-item>
           <el-form-item label="框架合同">
             <el-switch v-model="form.isFramework" />
           </el-form-item>
-          <el-form-item label="程序合同">
+          <el-form-item>
+            <template #label>
+              <el-tooltip content="指从PPP咨询合同中约定，新项目公司成立后所签订的合同，仅作为标签使用" placement="top">
+                <span>承继合同</span>
+              </el-tooltip>
+            </template>
             <el-switch v-model="form.isProcedural" />
           </el-form-item>
           <el-form-item label="所属合同">
@@ -6798,6 +6799,7 @@ app.component('project-board-page', {
         if (b.amount != null) s.push(`${b.amount}万`);
         if (s.length) parts.push(s.join('/'));
       });
+      if (parts.length === 0 && pt.rawText) return pt.rawText;
       return parts.join(' · ') || '未提取';
     },
     goDetail(row) {
@@ -6959,7 +6961,7 @@ app.component('tools-reimburse-page', {
   template: `
     <div style="height: calc(100vh - 64px); width: 100%; display: flex; background: var(--color-surface-subtle);">
       <iframe
-        src="/tools/reimburse/index.html?v=20261221-3"
+        src="/tools/reimburse/index.html?v=20261223-9"
         title="差旅费报销"
         style="flex: 1; width: 100%; height: 100%; border: 0; background: #fff;"
       ></iframe>
@@ -7088,11 +7090,12 @@ app.component('project-board-detail-page', {
                     <span>费率 / 打折：<b>{{ detail.paymentTerms.feeRate || '—' }}</b></span>
                     <span>估算标记：<span v-if="detail.paymentTerms.isEstimated" class="ui-tag ui-tag--warning">估算</span><span v-else>否</span></span>
                   </div>
+                  <div v-if="detail.paymentTerms.rawText" class="ui-hint" style="margin-top: 8px; white-space: pre-wrap;">回款条款原文：{{ detail.paymentTerms.rawText }}</div>
                   <div class="ui-stat-grid" style="margin-top: 10px;">
                     <div v-for="b in detail.paymentTerms.batches" :key="b.index" class="ui-stat-tile" style="background: var(--color-surface-subtle); box-shadow: none;">
-                      <div class="stat-k">第 {{ b.index }} 期</div>
-                      <div class="stat-v ui-num">{{ b.amount != null ? b.amount + ' 万' : '—' }}</div>
-                      <div class="stat-d">{{ b.ratio != null ? b.ratio + '%' : '—' }}{{ b.note ? ' · ' + b.note : '' }}</div>
+                      <div class="stat-k">{{ detail.paymentTerms.batches.length > 1 ? ('第 ' + b.index + ' 期') : '一期' }}</div>
+                      <div class="stat-v ui-num">{{ b.amount != null ? b.amount + ' 万' : (b.ratio != null ? b.ratio + '%' : '—') }}</div>
+                      <div class="stat-d">{{ (b.amount != null && b.ratio != null) ? (b.ratio + '% · ') : '' }}{{ b.note || '—' }}</div>
                     </div>
                   </div>
                   <div v-if="detail.paymentTerms.totalWan != null" class="ui-hint" style="margin-top: 8px;">合计：{{ detail.paymentTerms.totalWan }} 万元</div>
@@ -7217,7 +7220,7 @@ app.component('finance-workbench-page', {
         projectId: '',
         flowType: 'receipt',
         categoryKey: '',
-        amountWan: '',
+        amountYuan: '',
         occurDate: this.today(),
         remark: ''
       }
@@ -7243,7 +7246,7 @@ app.component('finance-workbench-page', {
       const p = this.projects.find((x) => x.projectId === this.form.projectId || x.id === this.form.projectId);
       const cat = this.categories.find((c) => c.key === this.form.categoryKey);
       const ft = this.flowTypes.find((f) => f.code === this.form.flowType);
-      return `${p ? p.projectName || p.name : '未选项目'} · ${ft ? ft.label : ''} · ${cat ? cat.name : '未选类别'} · ${this.form.amountWan || '0'} 万 · ${this.form.occurDate}`;
+      return `${p ? p.projectName || p.name : '未选项目'} · ${ft ? ft.label : ''} · ${cat ? cat.name : '未选类别'} · ${this.form.amountYuan || '0'} 元 · ${this.form.occurDate}`;
     }
   },
   async mounted() {
@@ -7302,7 +7305,11 @@ app.component('finance-workbench-page', {
       if (this.submitting) return;
       if (!this.form.projectId) { ElMessage.warning('请选择项目'); return; }
       if (!this.form.categoryKey) { ElMessage.warning('请选择费用类别'); return; }
-      if (!this.form.amountWan || Number(this.form.amountWan) <= 0) { ElMessage.warning('请输入大于 0 的金额（万元）'); return; }
+      const amountText = String(this.form.amountYuan == null ? '' : this.form.amountYuan).trim();
+      if (!amountText || !/^\d+(\.\d{1,2})?$/.test(amountText) || Number(amountText) <= 0) {
+        ElMessage.warning('请输入大于 0 的金额（元），最多保留两位小数');
+        return;
+      }
       if (!this.form.occurDate) { ElMessage.warning('请选择发生日期'); return; }
       this.submitting = true;
       try {
@@ -7310,13 +7317,13 @@ app.component('finance-workbench-page', {
           projectId: this.form.projectId,
           flowType: this.form.flowType,
           categoryKey: this.form.categoryKey,
-          amountWan: this.form.amountWan,
+          amountYuan: Number(amountText),
           occurDate: this.form.occurDate,
           remark: this.form.remark
         });
         ElMessage.success('流水已录入');
         // 提交后不跳页、只清金额和费用类别，项目保持选中
-        this.form.amountWan = '';
+        this.form.amountYuan = '';
         this.form.categoryKey = '';
         this.form.remark = '';
         this.selectedProjectId = this.form.projectId;
@@ -7343,9 +7350,9 @@ app.component('finance-workbench-page', {
         }
       }
     },
-    fmtWan(cents) {
+    fmtYuan(cents) {
       if (cents === null || cents === undefined) return '0.00';
-      return (Number(cents) / 1000000).toFixed(2);
+      return (Number(cents) / 100).toFixed(2);
     },
     flowStatusText(row) {
       if (row.isReversed) return '已冲正';
@@ -7355,9 +7362,9 @@ app.component('finance-workbench-page', {
     exportFlows() {
       if (!this.flows || this.flows.length === 0) { ElMessage.warning('当前没有可导出的流水'); return; }
       const p = this.projects.find((x) => x.id === this.selectedProjectId) || {};
-      const rows = [['发生日期', '项目编号', '项目名称', '发生类型', '费用类别', '金额(万元)', '备注', '录入人', '状态']];
+      const rows = [['发生日期', '项目编号', '项目名称', '发生类型', '费用类别', '金额(元)', '备注', '录入人', '状态']];
       this.flows.forEach((f) => {
-        rows.push([f.occurDate, p.projectNo || '', p.projectName || '', f.flowTypeLabel, f.categoryName, f.amountWan.toFixed(2), f.remark || '', f.createdByName || '', this.flowStatusText(f)]);
+        rows.push([f.occurDate, p.projectNo || '', p.projectName || '', f.flowTypeLabel, f.categoryName, this.fmtYuan(f.amountCents), f.remark || '', f.createdByName || '', this.flowStatusText(f)]);
       });
       try {
         const ws = XLSX.utils.aoa_to_sheet(rows);
@@ -7441,8 +7448,8 @@ app.component('finance-workbench-page', {
               </div>
             </div>
             <div class="ui-form-field">
-              <div class="ui-form-label">金额（万元）*</div>
-              <el-input v-model="form.amountWan" type="number" placeholder="只填数字" />
+              <div class="ui-form-label">金额（元）*</div>
+              <el-input v-model="form.amountYuan" type="number" step="0.01" placeholder="最多两位小数" />
             </div>
             <div class="ui-form-field">
               <div class="ui-form-label">发生日期 *</div>
@@ -7471,7 +7478,7 @@ app.component('finance-workbench-page', {
           <div class="ui-form-actions">
             <span class="ui-form-preview">将生成流水：<b>{{ previewText }}</b></span>
             <span class="ui-toolbar-spacer"></span>
-            <el-button @click="form.amountWan=''; form.categoryKey=''; form.remark='';">清空金额</el-button>
+            <el-button @click="form.amountYuan=''; form.categoryKey=''; form.remark='';">清空金额</el-button>
             <el-button type="primary" :loading="submitting" @click="submitFlow">提交并继续录入</el-button>
           </div>
         </div>
@@ -7497,7 +7504,7 @@ app.component('finance-workbench-page', {
               <el-table-column label="发生日期" width="110"><template #default="{ row }">{{ row.occurDate }}</template></el-table-column>
               <el-table-column label="类型" width="80"><template #default="{ row }">{{ row.flowTypeLabel }}</template></el-table-column>
               <el-table-column label="费用类别" width="100"><template #default="{ row }">{{ row.categoryName }}</template></el-table-column>
-              <el-table-column label="金额（万）" width="110" align="right"><template #default="{ row }"><span class="ui-num-cell">{{ row.amountWan.toFixed(2) }}</span></template></el-table-column>
+              <el-table-column label="金额（元）" width="120" align="right"><template #default="{ row }"><span class="ui-num-cell">{{ fmtYuan(row.amountCents) }}</span></template></el-table-column>
               <el-table-column label="备注" min-width="180" show-overflow-tooltip><template #default="{ row }">{{ row.remark || '—' }}</template></el-table-column>
               <el-table-column label="录入人" width="100"><template #default="{ row }">{{ row.createdByName || '—' }}</template></el-table-column>
               <el-table-column label="状态" width="90">
@@ -7516,17 +7523,17 @@ app.component('finance-workbench-page', {
 
         <div v-if="summary" class="ui-hint" style="margin-top: 10px; display: flex; gap: 18px; flex-wrap: wrap;">
           <span>本期 <b>{{ summary.flowCount }}</b> 笔</span>
-          <span>收入 · 开票 <b>{{ fmtWan(summary.income.invoiceCents) }}</b> 万</span>
-          <span>收入 · 到账 <b>{{ fmtWan(summary.income.receiptCents) }}</b> 万</span>
-          <span>成本 <b>{{ fmtWan(summary.cost.costCents) }}</b> 万</span>
-          <span>保证金 <b>{{ fmtWan(summary.deposit.receivedCents) }}</b> 万（已退 {{ fmtWan(summary.deposit.refundedCents) }}，待退 {{ fmtWan(summary.deposit.pendingCents) }}，单列不进收入）</span>
+          <span>收入 · 开票 <b>{{ fmtYuan(summary.income.invoiceCents) }}</b> 元</span>
+          <span>收入 · 到账 <b>{{ fmtYuan(summary.income.receiptCents) }}</b> 元</span>
+          <span>成本 <b>{{ fmtYuan(summary.cost.costCents) }}</b> 元</span>
+          <span>保证金 <b>{{ fmtYuan(summary.deposit.receivedCents) }}</b> 元（已退 {{ fmtYuan(summary.deposit.refundedCents) }}，待退 {{ fmtYuan(summary.deposit.pendingCents) }}，单列不进收入）</span>
           <span>流水只追加，录错走冲正，不删除</span>
         </div>
       </div>
 
       <el-dialog v-model="importVisible" title="批量导入流水（辅助）" width="620px" :close-on-click-modal="false">
         <div class="ui-hint" style="margin-bottom: 10px; line-height: 1.8;">
-          模板列：<b>项目编号 / 项目名称</b>（二选一）、<b>发生类型</b>（开票/到账/成本/退付）、<b>费用类别</b>（名称或 key）、<b>金额(万元)</b>、<b>发生日期</b>（YYYY-MM-DD）、<b>备注</b>。<br>
+          模板列：<b>项目编号 / 项目名称</b>（二选一）、<b>发生类型</b>（开票/到账/成本/退付）、<b>费用类别</b>（名称或 key）、<b>金额（元，最多两位小数）</b>、<b>发生日期</b>（YYYY-MM-DD）、<b>备注</b>。<br>
           每行都走与单笔录入相同的校验；失败行在下方列出。
         </div>
         <div class="ui-toolbar" style="margin-bottom: 10px;">

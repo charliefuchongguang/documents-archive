@@ -195,8 +195,8 @@ router.post('/records', (req, res) => {
     const flow = financeService.createFlow({
       projectId: project.id,
       flowType: 'cost',
-      categoryKey: 'travel_fee',
-      amountWan: amountYuan / 10000,
+      categoryKey: 'cost',
+      amountYuan,
       occurDate: financeService.todayStr(),
       remark,
       user: { userid: userId, name: currentUserName(req) }
