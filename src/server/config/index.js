@@ -66,6 +66,28 @@ module.exports = {
     ).trim(),
   },
 
+  // MinerU 官方服务（mineru.net 精准解析 API；用于公告/公示等公开信息，缓解内网 MinerU 压力）
+  // 支持直接填 API Token（MINERU_OFFICIAL_TOKEN），或填 OpenXLab Access Key ID / Secret Access Key 自动换取 JWT
+  mineruOfficial: {
+    baseUrl: String(process.env.MINERU_OFFICIAL_BASE_URL || 'https://mineru.net/api/v4').trim().replace(/\/+$/, ''),
+    authBaseUrl: String(
+      process.env.MINERU_OFFICIAL_AUTH_BASE_URL
+      || 'https://openapi.openxlab.org.cn/api/v1/sso-be/api/v1/open/'
+    ).trim().replace(/\/+$/, '') + '/',
+    token: String(process.env.MINERU_OFFICIAL_TOKEN || '').trim(),
+    accessKeyId: String(
+      process.env.MINERU_OFFICIAL_ACCESS_KEY_ID || process.env.OPENXLAB_ACCESS_KEY_ID || ''
+    ).trim(),
+    secretAccessKey: String(
+      process.env.MINERU_OFFICIAL_SECRET_ACCESS_KEY || process.env.OPENXLAB_SECRET_ACCESS_KEY || ''
+    ).trim(),
+    modelVersion: String(process.env.MINERU_OFFICIAL_MODEL_VERSION || 'vlm').trim() || 'vlm',
+    language: String(process.env.MINERU_OFFICIAL_LANGUAGE || 'ch').trim() || 'ch',
+    isOcr: String(process.env.MINERU_OFFICIAL_IS_OCR || 'true').toLowerCase() !== 'false',
+    enableTable: String(process.env.MINERU_OFFICIAL_ENABLE_TABLE || 'true').toLowerCase() !== 'false',
+    enableFormula: String(process.env.MINERU_OFFICIAL_ENABLE_FORMULA || 'true').toLowerCase() !== 'false',
+  },
+
   // MineRU 异步任务 API（对齐 hegui mineru：POST/GET /tasks，替换原 file_parse）
   mineru: {
     /** '4' = MinerU V1 Router（4.x，默认）；'3' = 旧版 /tasks 异步接口 */

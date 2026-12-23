@@ -129,7 +129,7 @@ class TaskQueue {
           fileBuffer,
           file.file_name,
           fileId,
-          { forceReparse }
+          { forceReparse, docType: file.doc_type }
         );
         mdContent = result.markdown;
         mineruMetadata = result.metadata;

@@ -10,6 +10,8 @@ const config = require('../config');
 const dao = require('../database/dao');
 const mineruDao = require('../database/mineruDao');
 const mineruClient = require('./mineruClient');
+const mineruOfficialClient = require('./mineruOfficialClient');
+const fileTypes = require('../utils/fileTypes');
 
 const MINERU_TEMP_ROOT = path.join(__dirname, '..', 'temp', 'mineru');
 
@@ -125,15 +127,33 @@ class MineruService {
    * @param {Buffer} fileBuffer - 文件内容
    * @param {string} fileName - 原始文件名
    * @param {string} fileId - 文件 ID（用于产物目录命名）
-   * @param {{ forceReparse?: boolean }} [options]
+   * @param {{ forceReparse?: boolean, docType?: string, provider?: 'local'|'official' }} [options]
    * @returns {Promise<{markdown: string, metadata: object}>}
    */
   async convertToMarkdown(fileBuffer, fileName, fileId, options = {}) {
-    if (!mineruClient.baseUrl()) {
-      throw new Error('未配置 MineRU 解析地址（MINERU_BASE_URL / MINERU_V4_BASE_URL）');
-    }
     if (!fileId) {
       throw new Error('缺少 fileId，无法创建 MineRU 产物目录');
+    }
+
+    // 公告/公示等公开信息优先走 MinerU 官方服务，缓解内网 MinerU 压力
+    let provider = options.provider === 'official' || options.provider === 'local'
+      ? options.provider
+      : (fileTypes.shouldUseOfficialMineru(options.docType, fileName) ? 'official' : 'local');
+    if (provider === 'official' && !mineruOfficialClient.isConfigured()) {
+      console.warn('[MineRU] MinerU 官方服务凭证未配置，公开信息类文档回退内网 MinerU');
+      provider = 'local';
+    }
+    if (provider === 'official' && !options.docType) {
+      // 未传 docType 时无法确认是否公开信息类，回退本地
+      provider = 'local';
+    }
+
+    const useOfficial = provider === 'official';
+    if (!useOfficial && !mineruClient.baseUrl()) {
+      throw new Error('未配置 MineRU 解析地址（MINERU_BASE_URL / MINERU_V4_BASE_URL）');
+    }
+    if (useOfficial && !mineruOfficialClient.isConfigured()) {
+      throw new Error('未配置 MinerU 官方服务凭证（MINERU_OFFICIAL_ACCESS_KEY_ID / MINERU_OFFICIAL_SECRET_ACCESS_KEY 或 MINERU_OFFICIAL_TOKEN）');
     }
 
     const forceReparse = !!(options.forceReparse || config.mineru.forceReparse);
@@ -150,7 +170,11 @@ class MineruService {
     const { userId, username } = resolveUser(file?.project_id);
 
     const startedAt = Date.now();
-    console.log(`[MineRU] 开始转换(异步): ${fileName} hash=${hash.slice(0, 12)} forceReparse=${forceReparse} → ${mineruClient.baseUrl()} (v${config.mineru.apiVersion || '4'})`);
+    const providerLabel = useOfficial ? 'official' : 'local';
+    const targetLabel = useOfficial
+      ? `${mineruOfficialClient.baseUrl()} (official ${config.mineruOfficial.modelVersion || 'vlm'})`
+      : `${mineruClient.baseUrl()} (v${config.mineru.apiVersion || '4'})`;
+    console.log(`[MineRU] 开始转换(异步,${providerLabel}): ${fileName} docType=${options.docType || '-'} hash=${hash.slice(0, 12)} forceReparse=${forceReparse} → ${targetLabel}`);
 
     let row = null;
     let reused = false;
@@ -172,6 +196,7 @@ class MineruService {
         contentHash: hash,
         fileId,
         forceNew: forceReparse,
+        provider: providerLabel,
       });
       row = enqueued.row;
       if (enqueued.merged) {
@@ -191,9 +216,18 @@ class MineruService {
     const mdPath = writeLocalArtifacts(outputDir, markdown, {
       fileId,
       fileName,
-      baseUrl: mineruClient.baseUrl(),
-      apiVersion: config.mineru.apiVersion || '4',
-      parseParams: config.mineru.parseParams,
+      provider: providerLabel,
+      docType: options.docType || '',
+      baseUrl: useOfficial ? mineruOfficialClient.baseUrl() : mineruClient.baseUrl(),
+      apiVersion: useOfficial ? 'official-v4' : (config.mineru.apiVersion || '4'),
+      modelVersion: useOfficial ? (config.mineruOfficial.modelVersion || 'vlm') : null,
+      parseParams: useOfficial ? {
+        model_version: config.mineruOfficial.modelVersion || 'vlm',
+        language: config.mineruOfficial.language || 'ch',
+        is_ocr: config.mineruOfficial.isOcr !== false,
+        enable_table: config.mineruOfficial.enableTable !== false,
+        enable_formula: config.mineruOfficial.enableFormula !== false,
+      } : config.mineru.parseParams,
       sourceFile: sourceFilePath,
       sourcePdf: sourceFilePath,
       resultZip: row.result_zip_path || path.join(outputDir, 'result.zip'),
@@ -214,6 +248,7 @@ class MineruService {
       metadata: {
         fileName,
         fileId,
+        provider: providerLabel,
         outputDir,
         sourceFilePath,
         sourcePdfPath: sourceFilePath,

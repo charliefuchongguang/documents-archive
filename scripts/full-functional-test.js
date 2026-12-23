@@ -609,9 +609,7 @@ async function run() {
       contractContent: '自动化测试合同内容',
       feePayer: '中标人',
       feeRate: '0.8%',
-      paymentRatio1: 30,
-      paymentAmount1: 30,
-      paymentNote1: '首付款'
+      paymentTerms: '合同签订后支付30%，提交成果后支付50%，验收合格后支付20%'
     };
     const created = await api('POST', '/api/contracts', { body: payload });
     assertStatus(created, 201, '创建合同');
@@ -620,6 +618,7 @@ async function run() {
     const detail = await api('GET', `/api/contracts/${ctx.tempContract.id}`);
     assertStatus(detail, 200, '合同详情');
     assertEq(detail.data.name, payload.name, '合同名称应一致');
+    assertEq(detail.data.paymentTerms, payload.paymentTerms, '回款条款应一致');
     const updated = await api('PUT', `/api/contracts/${ctx.tempContract.id}`, { body: { name: payload.name + '-改', natureRaw: '更新性质', copies: 3 } });
     assertStatus(updated, 200, '更新合同');
     assert(updated.data.name.endsWith('-改'), '合同名称应更新');
@@ -855,6 +854,9 @@ async function run() {
     assertStatus(r, 200, '费用类别列表');
     financeCats = pickList(r.data, 'items');
     assert(financeCats.length >= 4, '应返回费用类别');
+    const costCats = financeCats.filter((c) => c.enabled && (c.flowTypes || []).includes('cost'));
+    assert(costCats.length === 1 && costCats[0].key === 'cost' && costCats[0].name === '成本', '成本类别只应保留「成本」');
+    assert(!financeCats.some((c) => c.key === 'expert_fee' || c.key === 'travel_fee'), '旧的专家费/差旅费成本类别应已移除');
     incomeCat = financeCats.find((c) => c.enabled && c.summaryScope === 'income' && c.flowTypes.includes('receipt'));
     assert(incomeCat, '应存在适用到账的收入类别');
     const key = `cat_test_${RUN.toLowerCase()}`;
@@ -883,22 +885,23 @@ async function run() {
     const badProject = await api('POST', '/api/finance/flows', { body: { projectId: 'not-exist-project', flowType: 'receipt', categoryKey: incomeCat.key, amountWan: 1 } });
     assertStatus(badProject, 404, '不存在项目');
 
-    const create = await api('POST', '/api/finance/flows', { body: { projectId: ctx.mainProject.id, flowType: 'receipt', categoryKey: incomeCat.key, amountWan: 1.23, occurDate: '2026-12-17', remark: '自动测试到账' } });
+    const create = await api('POST', '/api/finance/flows', { body: { projectId: ctx.mainProject.id, flowType: 'receipt', categoryKey: incomeCat.key, amountYuan: 12345.67, occurDate: '2026-12-17', remark: '自动测试到账' } });
     assertStatus(create, 201, '录入到账流水');
     assert(create.data && create.data.id, '流水应返回 id');
-    assertEq(create.data.amountCents, 1230000, '1.23 万元 = 1230000 分');
+    assertEq(create.data.amountCents, 1234567, '12345.67 元 = 1234567 分');
+    assertEq(create.data.amountYuan, 12345.67, '返回金额元保留两位小数');
     const flowId = create.data.id;
 
     const list1 = await api('GET', `/api/finance/flows?projectId=${ctx.mainProject.id}`);
     assertStatus(list1, 200, '流水列表');
     assert(list1.data.items.some((f) => f.id === flowId), '流水列表应包含新流水');
-    assertEq(list1.data.summary.income.receiptCents, 1230000, '到账汇总应等于新增金额');
+    assertEq(list1.data.summary.income.receiptCents, 1234567, '到账汇总应等于新增金额');
 
     const revNoReason = await api('POST', `/api/finance/flows/${flowId}/reverse`, { body: {} });
     assertStatus(revNoReason, 400, '冲正缺少原因');
     const rev = await api('POST', `/api/finance/flows/${flowId}/reverse`, { body: { remark: '自动测试冲正' } });
     assertStatus(rev, 200, '冲正流水');
-    assert(rev.data && rev.data.reversal && rev.data.reversal.amountCents === -1230000, '冲正条目应为负数');
+    assert(rev.data && rev.data.reversal && rev.data.reversal.amountCents === -1234567, '冲正条目应为负数');
     const revAgain = await api('POST', `/api/finance/flows/${flowId}/reverse`, { body: { remark: '重复冲正' } });
     assertStatus(revAgain, 409, '重复冲正应拒绝');
     const list2 = await api('GET', `/api/finance/flows?projectId=${ctx.mainProject.id}`);
@@ -910,8 +913,8 @@ async function run() {
 
   await test('批量导入流水（部分成功）与项目财务汇总', async () => {
     const rows = [
-      { projectNo: ctx.mainProject.project_no, flowType: '到账', categoryKey: incomeCat.name, amountWan: 0.5, occurDate: '2026-12-17', remark: '自动测试导入' },
-      { projectName: '不存在的项目-自动测试', flowType: '到账', categoryKey: incomeCat.name, amountWan: 1, occurDate: '2026-12-17' }
+      { projectNo: ctx.mainProject.project_no, flowType: '到账', categoryKey: incomeCat.name, '金额（元）': 5000, occurDate: '2026-12-17', remark: '自动测试导入' },
+      { projectName: '不存在的项目-自动测试', flowType: '到账', categoryKey: incomeCat.name, '金额（元）': 10000, occurDate: '2026-12-17' }
     ];
     const imp = await api('POST', '/api/finance/flows/import', { body: { rows } });
     assertStatus(imp, 200, '批量导入流水');
@@ -924,7 +927,7 @@ async function run() {
     const pf = await api('GET', `/api/finance/project/${ctx.mainProject.id}`);
     assertStatus(pf, 200, '项目财务汇总');
     assert(pf.data.summary && Array.isArray(pf.data.flows), '项目财务应返回 summary/flows');
-    assertEq(pf.data.summary.income.receiptCents, 500000, '导入 0.5 万后到账净额应为 500000 分');
+    assertEq(pf.data.summary.income.receiptCents, 500000, '导入 5000 元后到账净额应为 500000 分');
   });
 
   // ============================================================
@@ -1025,7 +1028,7 @@ async function run() {
     assertEq(r2.data.flowId, r1.data.flowId, '幂等返回同一流水 ID');
     const pf = await api('GET', `/api/finance/project/${ctx.mainProject.id}`);
     assertStatus(pf, 200, '项目财务汇总（含报销成本）');
-    assert(pf.data.flows.some((f) => f.id === r1.data.flowId && f.categoryKey === 'travel_fee'), '项目流水应包含差旅费成本流水');
+    assert(pf.data.flows.some((f) => f.id === r1.data.flowId && f.categoryKey === 'cost'), '项目流水应包含统一「成本」类别流水');
     assert(pf.data.summary.cost.costCents >= 12345, '成本汇总应包含报销金额');
   });
 

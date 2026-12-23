@@ -20,7 +20,7 @@ const CONTRACT_COLUMNS = `
   parent_contract_id, is_payment, is_framework, is_procedural,
   department_id, source,
   company, province, party_a, party_b, party_c, archive_by,
-  fee_payer, fee_rate, is_estimated,
+  fee_payer, fee_rate, is_estimated, payment_terms,
   payment_ratio_1, payment_ratio_2, payment_ratio_3,
   payment_amount_1, payment_amount_2, payment_amount_3,
   payment_note_1, payment_note_2, payment_note_3,
@@ -66,6 +66,7 @@ const CONTRACT_TABLE_SQL = `
     fee_payer TEXT DEFAULT '',
     fee_rate TEXT DEFAULT '',
     is_estimated INTEGER NOT NULL DEFAULT 0,
+    payment_terms TEXT DEFAULT '',
     payment_ratio_1 REAL,
     payment_ratio_2 REAL,
     payment_ratio_3 REAL,
@@ -133,6 +134,7 @@ contractAmount: 'contract_amount',
   feePayer: 'fee_payer',
   feeRate: 'fee_rate',
   isEstimated: 'is_estimated',
+  paymentTerms: 'payment_terms',
   paymentRatio1: 'payment_ratio_1',
   paymentRatio2: 'payment_ratio_2',
   paymentRatio3: 'payment_ratio_3',
@@ -217,6 +219,7 @@ function ensureSchema(db) {
       ['fee_payer', "TEXT DEFAULT ''"],
       ['fee_rate', "TEXT DEFAULT ''"],
       ['is_estimated', 'INTEGER NOT NULL DEFAULT 0'],
+      ['payment_terms', "TEXT DEFAULT ''"],
       ['payment_ratio_1', 'REAL'],
       ['payment_ratio_2', 'REAL'],
       ['payment_ratio_3', 'REAL'],
@@ -267,6 +270,25 @@ function parseJson(value, fallback) {
   try { return JSON.parse(value); } catch { return fallback; }
 }
 
+/**
+ * 旧版三期字段拼成回款条款文本（仅用于历史数据读取兼容）
+ */
+function buildLegacyPaymentTerms(row) {
+  if (!row) return '';
+  const parts = [];
+  for (let i = 1; i <= 3; i += 1) {
+    const ratio = row[`payment_ratio_${i}`];
+    const amount = row[`payment_amount_${i}`];
+    const note = String(row[`payment_note_${i}`] || '').trim();
+    const bits = [];
+    if (ratio !== null && ratio !== undefined && ratio !== '') bits.push(`${ratio}%`);
+    if (amount !== null && amount !== undefined && amount !== '') bits.push(`${amount}万元`);
+    if (note) bits.push(note);
+    if (bits.length) parts.push(`第${i}期：${bits.join('，')}`);
+  }
+  return parts.join('；');
+}
+
 function mapContractRow(row) {
   if (!row) return null;
   return {
@@ -306,6 +328,7 @@ contractAmount: row.contract_amount,
     feePayer: row.fee_payer || '',
     feeRate: row.fee_rate || '',
     isEstimated: !!row.is_estimated,
+    paymentTerms: row.payment_terms || buildLegacyPaymentTerms(row),
     paymentRatio1: row.payment_ratio_1,
     paymentRatio2: row.payment_ratio_2,
     paymentRatio3: row.payment_ratio_3,
@@ -474,6 +497,7 @@ contract_amount: patch.contract_amount ?? null,
     fee_payer: patch.fee_payer || '',
     fee_rate: patch.fee_rate || '',
     is_estimated: patch.is_estimated ?? 0,
+    payment_terms: patch.payment_terms || '',
     payment_ratio_1: patch.payment_ratio_1 ?? null,
     payment_ratio_2: patch.payment_ratio_2 ?? null,
     payment_ratio_3: patch.payment_ratio_3 ?? null,
@@ -503,7 +527,7 @@ contract_amount: patch.contract_amount ?? null,
 is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
       parent_contract_id, is_payment, is_framework, is_procedural, department_id, source,
       company, province, party_a, party_b, party_c, archive_by,
-      fee_payer, fee_rate, is_estimated,
+      fee_payer, fee_rate, is_estimated, payment_terms,
       payment_ratio_1, payment_ratio_2, payment_ratio_3,
       payment_amount_1, payment_amount_2, payment_amount_3,
       payment_note_1, payment_note_2, payment_note_3,
@@ -516,7 +540,7 @@ is_consolidated_tax, credit_code_raw, credit_codes, contract_amount,
       @is_consolidated_tax, @credit_code_raw, @credit_codes, @contract_amount,
       @parent_contract_id, @is_payment, @is_framework, @is_procedural, @department_id, @source,
       @company, @province, @party_a, @party_b, @party_c, @archive_by,
-      @fee_payer, @fee_rate, @is_estimated,
+      @fee_payer, @fee_rate, @is_estimated, @payment_terms,
       @payment_ratio_1, @payment_ratio_2, @payment_ratio_3,
       @payment_amount_1, @payment_amount_2, @payment_amount_3,
       @payment_note_1, @payment_note_2, @payment_note_3,

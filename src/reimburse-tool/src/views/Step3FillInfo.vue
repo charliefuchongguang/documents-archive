@@ -410,7 +410,7 @@ function onReimburserChange(val) {
   settingsStore.updateProfile('reimburser', val)
 }
 
-// ─── 归档项目选择：加载归档项目列表，选中后记录编号与名称（用于文件夹命名/历史记录/财务成本） ───
+// ─── 归档项目选择：加载归档项目列表，选中后记录编号与名称（用于文件夹命名/历史记录） ───
 function onProjectChange(id) {
   const p = projectsStore.getById(id)
   if (!p) {

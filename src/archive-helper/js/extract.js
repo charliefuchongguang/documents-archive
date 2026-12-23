@@ -10,24 +10,27 @@ window.Extract = {
   PROMPTS: {
 
     /**
-     * 招标公告截图 — 提取公告时间、公告媒体与最高限价
+     * 招标公告截图 — 提取公告时间、公告媒体、最高限价与采购/招标内容
      */
     tender_notice: `你是专业的招标信息提取助手。请从以下招标公告截图的 Markdown 文本中提取指定字段，并以严格的 JSON 格式返回。
 
 需要提取的字段：
 - announceDate: 公告时间，返回 YYYY-MM-DD 格式
-- announceMedia: 公告发布的媒体/平台名称
+- announceMedia: 公告发布的媒体/平台名称（如公告中列明多个媒体/平台请全部提取；如果截图只展示当前发布平台，则返回该平台）
 - bidOpeningDate: 开标时间/投标文件递交截止时间（公告中载明的开标日期或「某年某月某日某时开标」），返回 YYYY-MM-DD 格式；未找到返回 null
 - entrustAmount: 最高限价/最高投标限价金额（写入委托金额字段）。仅当文档明确出现「最高限价」「最高投标限价」「最高限价金额」「招标控制价」等表述时提取，返回纯数字（万元）。禁止使用合同金额、中标金额、投标报价、总投资、代理服务费或其它金额；未找到最高限价时必须返回 null
+- procurementContent: 采购内容/招标内容/工作内容。公告中通常出现「采购内容」「招标内容」「工作内容」等标题，位置一般在「项目概况」后面；询比类项目一般称「采购内容」，招标类项目一般称「招标内容」。请摘录该部分原文内容（未找到返回 null）
+- segmentProcurementContents: 各标段采购内容/招标内容/工作内容（数组）。如果项目是多标段的，公告可能按标段分别列出不同的采购/招标/工作内容，请逐项提取为 [{"segmentName":"第一标段","procurementContent":"..."}]；若为统一内容、单标段或公告未按标段分别表述，返回空数组[]
 
 规则：
-1. 如果某个字段在文档中未找到，返回 null
+1. 如果某个字段在文档中未找到，返回 null（segmentProcurementContents 无数据时返回 []）
 2. 日期统一返回 YYYY-MM-DD 格式
 3. 金额统一返回纯数字（万元），不要带单位
-4. 只返回 JSON，不要任何解释文字
+4. 采购内容/招标内容/工作内容应尽量保留原文内容，不要只摘标题；按标段分别表述时，不同标段的内容分别填入 segmentProcurementContents，segmentName 尽量与项目标段名称一致
+5. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"announceDate":"...","announceMedia":"...","bidOpeningDate":null,"entrustAmount":null}
+{"announceDate":"...","announceMedia":"...","bidOpeningDate":null,"entrustAmount":null,"procurementContent":null,"segmentProcurementContents":[]}
 
 文档内容：
 {{content}}`,
@@ -35,7 +38,8 @@ window.Extract = {
     /**
      * 招标文件 — 提取核心字段（含最高限价→委托金额）
      */
-    tender_doc: `你是专业的招标信息提取助手。请从以下招标文件的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
+    tender_doc: `你是专业的招标信息提取助手。请从以下采购文件/招标文件的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
+说明：采购文件/招标文件通常包含第一章「采购公告」或「招标公告」，公告相关字段（announceDate、announceMedia、bidOpeningDate、procurementContent、segmentProcurementContents）请优先从第一章采购/招标公告中提取；未找到返回 null。
 
 需要提取的字段：
 - tenderDocNo: 招标文件编号（文档中的项目编号/招标编号，不是系统归档编号）
@@ -43,6 +47,9 @@ window.Extract = {
 - province: 项目所在省份（不要带"省"字）
 - industry: 行业，必须从以下选项中严格选择：["公路","水运","航空","铁路","市政","建筑房地产","电力","化工医药","机械电子","能源工业","冶金矿产","农林水利","轻纺食品","环保","旅游","其它"]
 - projectName: 招标项目名称
+- announceDate: 采购/招标公告发布时间（优先从本文件第一章采购/招标公告中提取），返回 YYYY-MM-DD 格式；未找到返回 null
+- announceMedia: 采购/招标公告发布的媒体/平台名称（优先从第一章采购/招标公告中提取；请把公告正文列出的全部发布媒体/平台完整提取，不要只取当前展示本文件的网站或单一媒体；保留原文，未找到返回 null）
+- bidOpeningDate: 开标时间/投标文件递交截止时间（优先从第一章采购/招标公告中提取，如公告载明的开标日期或「某年某月某日某时开标」），返回 YYYY-MM-DD 格式；未找到返回 null
 - tenderType: 招标类型/招标内容，必须从以下选项中严格选择：["规划编制","项目业主","项目管理","可研","勘察","设计","勘察设计","设计施工总承包","设备材料","施工","施工监理","试验检测","保险","其他"]
 - tenderMethod: 招标/采购方式，必须从以下选项中严格选择：["邀请招标","公开招标","竞争性谈判","竞争性磋商","询价","单一来源采购","比选"]
 - orgMode: 项目管理组织模式
@@ -50,24 +57,28 @@ window.Extract = {
 - mileage: 里程（如包含起讫桩号请一并保留）
 - roadLevel: 道路等级，必须从以下选项中严格选择：["高速公路","一级路","二级路"]
 - projectOverview: 项目概况（长文本，保留原始内容）
+- procurementContent: 采购内容/招标内容/工作内容。请优先从本文件第一章「采购公告/招标公告」中，位于「项目概况」后面的采购内容/招标内容/工作内容段落摘录原文；询比类项目一般称「采购内容」，招标类项目一般称「招标内容」。保留原文内容，未找到返回 null
 - totalInvestment: 项目总投资（整个建设项目的投资规模），返回纯数字（万元）。仅当文档明确写明「项目总投资」「工程总投资」「总投资」等时提取；禁止用最高限价、合同金额、中标金额、投标报价等替代；未找到返回 null
-- entrustAmount: 最高限价/最高投标限价金额（写入委托金额字段）。仅当文档明确出现「最高限价」「最高投标限价」「最高限价金额」「招标控制价」等表述时提取，返回纯数字（万元）。禁止使用合同金额、中标金额、投标报价、总投资、代理服务费或其它金额；未找到最高限价时必须返回 null
+- entrustAmount: 最高限价/最高投标限价金额（写入委托金额字段）。优先从第一章采购/招标公告中提取；仅当文档明确出现「最高限价」「最高投标限价」「最高限价金额」「招标控制价」等表述时提取，返回纯数字（万元）。禁止使用合同金额、中标金额、投标报价、总投资、代理服务费或其它金额；未找到最高限价时必须返回 null
 - tenderUnit: 招标人名称
 - contactInfo: 业主（招标人/采购人/建设单位）的联系人姓名及电话。必须取业主侧联系方式；禁止提取招标代理、代理机构、咨询公司或投标人的联系人及电话。格式如「张三 138xxxxxxxx」。未找到业主联系方式时返回 null
 - segments: 标段名称列表（数组），从招标文件中提取所有标段名称。如果文档中提到了多个标段（如"第一标段"、"第二标段"等），请全部提取并返回数组。如果只有单个标段或没有标段信息，返回空数组[]
 - segmentEntrustAmounts: 各标段最高限价列表（数组）。若文档按标段分别列出「最高限价」「最高投标限价」「招标控制价」，逐项提取为委托金额（万元）。格式：[{"segmentName":"第一标段","entrustAmount":1200},{"segmentName":"第二标段","entrustAmount":800}]。仅提取上述限价表述，禁止用中标价、合同价、投标报价、总投资、代理服务费等替代；某标段未找到则 entrustAmount 为 null。文档仅一个总限价、无分标段表时返回空数组[]。金额统一为万元（文档为「元」时除以10000）
+- segmentProcurementContents: 各标段采购内容/招标内容/工作内容（数组）。请优先从第一章「采购公告/招标公告」中提取；如果项目是多标段的，公告可能按标段分别列出不同的采购/招标/工作内容，请逐项提取为 [{"segmentName":"第一标段","procurementContent":"..."}]；若为统一内容、单标段或公告未按标段分别表述，返回空数组[]
 
 规则：
-1. 如果某个字段在文档中未找到，返回 null（segments、segmentEntrustAmounts 无数据时返回 []）
+1. 如果某个字段在文档中未找到，返回 null（segments、segmentEntrustAmounts、segmentProcurementContents 无数据时返回 []）
 2. 日期统一返回 YYYY-MM-DD 格式
 3. 金额统一返回纯数字（万元），不要带单位
 4. 枚举字段必须严格从给定选项中选择，不要自创
 5. segments 必须是字符串数组，每个元素是一个标段的完整名称
-6. segmentEntrustAmounts 中 segmentName 尽量与 segments 数组中的名称一致
-7. 只返回 JSON，不要任何解释文字
+6. segmentEntrustAmounts、segmentProcurementContents 中 segmentName 尽量与 segments 数组中的名称一致
+7. 公告相关字段（announceDate、announceMedia、bidOpeningDate、entrustAmount、procurementContent、segmentProcurementContents）优先取第一章采购/招标公告中的表述，避免只取当前文件展示网站/平台信息
+8. 采购内容/招标内容/工作内容应尽量保留原文内容，不要只摘标题；按标段分别表述时，不同标段的内容分别填入 segmentProcurementContents
+9. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"tenderDocNo":"...","projectType":"...","entrustAmount":null,"segments":["第一标段","第二标段",...],"segmentEntrustAmounts":[{"segmentName":"第一标段","entrustAmount":1200},...],...}
+{"tenderDocNo":"...","projectType":"...","announceDate":null,"announceMedia":null,"bidOpeningDate":null,"entrustAmount":null,"procurementContent":null,"segmentProcurementContents":[],"segments":["第一标段","第二标段",...],"segmentEntrustAmounts":[{"segmentName":"第一标段","entrustAmount":1200},...],...}
 
 文档内容：
 {{content}}`,
@@ -116,7 +127,29 @@ window.Extract = {
 3. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"publicDate":"...","winUnit":"..."}
+{"projectName":"...","publicDate":"...","winUnit":"...","segmentName":""}
+
+文档内容：
+{{content}}`,
+
+    /**
+     * 结果公告 — 提取4个字段（与中标公示一致）
+     */
+    win_result: `你是专业的招标信息提取助手。请从以下结果公告的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
+
+需要提取的字段：
+- projectName: 招标项目名称
+- publicDate: 公告发布时间，返回 YYYY-MM-DD 格式
+- winUnit: 中标单位名称（成交/中标供应商名称）
+- segmentName: 标段名称（如果文档中提及标段信息则提取，否则返回空字符串）
+
+规则：
+1. 如果某个字段在文档中未找到，返回 null
+2. 日期统一返回 YYYY-MM-DD 格式
+3. 只返回 JSON，不要任何解释文字
+
+请只返回 JSON，格式如下：
+{"projectName":"...","publicDate":"...","winUnit":"...","segmentName":""}
 
 文档内容：
 {{content}}`,
@@ -150,7 +183,7 @@ window.Extract = {
      * 代理服务合同 — 提取合同、人员与项目总投资（委托金额/联系人另从来源提取）
      */
     contract: `你是专业的招标信息提取助手。请从以下代理服务合同的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
-
+{{projectCategoryContext}}
 需要提取的字段：
 - contractName: 合同名称
 - entrustDate: 委托时间。优先返回 YYYY-MM-DD；文档只有年月时返回 YYYY-MM；只有年份时返回 YYYY
@@ -161,20 +194,18 @@ window.Extract = {
 - feePayer: 向谁收费，必须从 ["招标人","中标人","其他"] 中选择；未载明返回 null
 - feeRate: 费率/打折（如「中标额×0.80%」「按国家标准下浮20%」），保留原文；未找到返回 null
 - isEstimated: 是否为估算金额（框架协议/未明确金额而按估算填报时返回「是」，否则返回「否」）
-- paymentRatio1/2/3: 第1/2/3期付款比例（只返回数字，如 30 表示 30%）；没有该期返回 null
-- paymentAmount1/2/3: 第1/2/3期付款金额（万元，纯数字）；没有该期返回 null
-- paymentNote1/2/3: 第1/2/3期付款条件/说明（如「合同签订后」「提交成果后」「中标通知书发出后」）；没有返回 null
+- paymentTerms: 回款条款。从合同「支付方式/付款方式/结算/付款条件/回款」等条款完整摘录原文或准确归纳付款约定，包括付款阶段、比例、金额、付款条件及时间节点等；按合同实际约定保留，不要强行拆成固定期数；未找到返回 null
 
 规则：
 1. 如果某个字段在文档中未找到，返回 null
 2. 日期优先返回 YYYY-MM-DD；委托时间在文档只有年月/年份时可返回 YYYY-MM / YYYY
-3. 金额统一返回纯数字（万元），不要带单位；除 totalInvestment 与各期付款金额外不要提取其它金额字段（不得用合同金额替代 totalInvestment）
-4. 付款条款按合同「支付方式/付款方式/结算」条款拆分为最多 3 期；未分期的可填第 1 期
+3. 金额统一返回纯数字（万元），不要带单位；除 totalInvestment 外不要提取其它金额字段（不得用合同金额替代 totalInvestment）
+4. paymentTerms 只摘录回款/付款条款，不要固化为三期；原文表述不清晰时按原文列出，不要自行编造
 5. 不要提取联系人及电话（无论业主还是代理）
 6. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"contractName":"...","entrustDate":"...","totalInvestment":null,"feePayer":null,"feeRate":null,"isEstimated":"否","paymentRatio1":null,"paymentAmount1":null,"paymentNote1":null,"paymentRatio2":null,"paymentAmount2":null,"paymentNote2":null,"paymentRatio3":null,"paymentAmount3":null,"paymentNote3":null,...}
+{"contractName":"...","entrustDate":"...","totalInvestment":null,"feePayer":null,"feeRate":null,"isEstimated":"否","paymentTerms":null,...}
 
 文档内容：
 {{content}}`,
@@ -183,13 +214,13 @@ window.Extract = {
      * 造价咨询合同 — 提取统计表 C/D/E/J/K/L/M/N/O/P
      */
     cost_contract: `你是专业的造价咨询合同信息提取助手。请从以下造价咨询合同的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
-
+{{projectCategoryContext}}
 需要提取的字段：
 - projectName: 项目名称，即本合同对应的建设项目/委托项目名称。必须是项目本身名称，禁止返回「造价咨询合同」「咨询合同」等文件名或合同类型名称
 - industry: 行业，优先保留文档原文（如「公路工程」「市政工程」「铁路工程」「房建工程」），不要强行归并为「公路」等短词
 - costServiceContent: 造价咨询内容/咨询类别/服务范围，如「限价编制」「工程量清单及招标控制价编制」「竣工结算审计」
 - contractName: 合同名称
-- contractAmount: 合同金额，取合同价款/咨询酬金/咨询服务费的含税总额，返回纯数字（万元）。文档金额单位为元时除以 10000
+- contractAmount: 当前项目对应的造价咨询服务费/合同金额（合同价款/咨询酬金/咨询服务费的含税金额），返回纯数字（万元）；文档金额单位为元时除以 10000。若合同同时包含招标代理费、PPP咨询费等其他业务费用，只取造价咨询费部分，不得把其他业务费用合并计入
 - clientUnit: 委托单位，即合同甲方/委托人/建设单位名称，填写原文
 - entrustDate: 合同签订日期（委托时间）。优先返回 YYYY-MM-DD；只有年月时返回 YYYY-MM；只有年份时返回 YYYY
 - projectManager: 合同载明的项目负责人姓名
@@ -198,16 +229,18 @@ window.Extract = {
 - mileage: 项目里程，仅当合同明确载明时返回，保留原文（含起讫桩号）
 - roadLevel: 道路等级，仅当合同明确载明时返回，保留原文（如「高速公路」「一级公路」「二级公路」）
 - projectOverview: 项目概况，仅当合同明确载明时返回，保留原文
+- paymentTerms: 回款条款。从合同「支付方式/付款方式/结算/付款条件/回款」等条款摘录与当前项目类别（造价咨询）对应的付款约定，包括付款阶段、比例、金额、付款条件及时间节点等；若合同为多业务共用，只摘录造价咨询费相关部分，忽略招标代理费、PPP咨询费等其他费用；按合同实际约定保留，不要强行拆成固定期数；未找到返回 null
 
 规则：
 1. 如果某个字段在文档中未找到，返回 null
 2. 金额统一返回纯数字（万元），不要带单位，不要返回千分位
 3. 行业、道路等级、里程尽量保留文档原文，不要自行改写
 4. 不要提取乙方、联系人、工期等统计表不需要的信息
-5. 只返回 JSON，不要任何解释文字
+5. paymentTerms 只摘录当前项目类别对应的回款/付款条款，不要固化为三期；原文表述不清晰时按原文列出，不要自行编造
+6. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"projectName":"...","industry":"...","costServiceContent":"...","contractName":"...","contractAmount":null,"clientUnit":"...","entrustDate":"...","projectManager":"...","techManager":"...","otherMembers":"...","mileage":null,"roadLevel":null,"projectOverview":null}
+{"projectName":"...","industry":"...","costServiceContent":"...","contractName":"...","contractAmount":null,"clientUnit":"...","entrustDate":"...","projectManager":"...","techManager":"...","otherMembers":"...","mileage":null,"roadLevel":null,"projectOverview":null,"paymentTerms":null}
 
 文档内容：
 {{content}}`,
@@ -365,12 +398,12 @@ window.Extract = {
      * 委托咨询合同（PPP咨询） — 独立 prompt（识别并排除对内/分包合同）
      */
     consult_contract: `你是专业的咨询服务合同信息提取助手。请从以下委托咨询合同的 Markdown 内容中提取指定字段，并以严格的 JSON 格式返回。
-
+{{projectCategoryContext}}
 需要提取的字段：
 - isInternal: 是否为内部/对内合同（布尔值）。若合同标题、文件名或正文表明为「对内」「内部」「分包」「协作」合同，或甲方为我方公司（北京中交建设工程咨询有限公司）及其关联公司、乙方为另一家关联公司，则返回 true；对外委托咨询合同（甲方为业主/实施机构/采购人）返回 false
 - contractName: 合同名称（合同封面全称）
 - clientUnit: 委托单位，即合同甲方（业主/实施机构/采购人）。若甲方为咨询公司/我方公司，则返回 null
-- contractAmount: 合同金额（咨询服务费/合同价款/咨询费合计），返回纯数字（万元）；文档单位为「元」时除以10000；未找到返回 null
+- contractAmount: 当前项目对应的咨询服务费/合同金额（咨询服务费/合同价款/咨询费），返回纯数字（万元）；文档单位为「元」时除以10000。若合同同时包含招标代理费、造价咨询费等其他业务费用，只取 PPP 咨询费部分，不得把其他业务费用合并计入；未找到返回 null
 - entrustDate: 合同签订日期（取落款日期中最晚的签订日期），返回 YYYY-MM-DD 格式
 - projectName: 合同对应的项目名称
 - projectManager: 合同载明的项目负责人姓名；未载明返回 null
@@ -380,20 +413,18 @@ window.Extract = {
 - feePayer: 向谁收费，必须从 ["招标人","中标人","其他"] 中选择；未载明返回 null
 - feeRate: 费率/打折（如「中标额×0.80%」「按国家标准下浮20%」），保留原文；未找到返回 null
 - isEstimated: 是否为估算金额（框架协议/未明确金额而按估算填报时返回「是」，否则返回「否」）
-- paymentRatio1/2/3: 第1/2/3期付款比例（只返回数字，如 30 表示 30%）；没有该期返回 null
-- paymentAmount1/2/3: 第1/2/3期付款金额（万元，纯数字）；没有该期返回 null
-- paymentNote1/2/3: 第1/2/3期付款条件/说明（如「合同签订后」「提交成果后」）；没有返回 null
+- paymentTerms: 回款条款。从合同「支付方式/付款方式/结算/付款条件/回款」等条款完整摘录原文或准确归纳付款约定，包括付款阶段、比例、金额、付款条件及时间节点等；按合同实际约定保留，不要强行拆成固定期数；未找到返回 null
 
 规则：
 1. 如果 isInternal 为 true，其余字段仍尽量按原文提取，但 clientUnit/contractName/contractAmount/entrustDate/projectManager/techManager/otherMembers 如属于内部委托关系则返回 null
 2. 如果某个字段在文档中未找到，返回 null
 3. 日期统一返回 YYYY-MM-DD 格式，金额统一返回纯数字（万元），不要带单位
 4. 人员姓名只填姓名，不要附加职务说明
-5. 付款条款按合同「支付方式/付款方式/结算」条款拆分为最多 3 期；未分期的可填第 1 期
+5. paymentTerms 只摘录回款/付款条款，不要固化为三期；原文表述不清晰时按原文列出，不要自行编造
 6. 只返回 JSON，不要任何解释文字
 
 请只返回 JSON，格式如下：
-{"isInternal":false,"contractName":"...","clientUnit":"...","contractAmount":null,"entrustDate":null,"projectName":"...","projectManager":null,"techManager":null,"otherMembers":null,"consultServiceContent":"...","feePayer":null,"feeRate":null,"isEstimated":"否","paymentRatio1":null,"paymentAmount1":null,"paymentNote1":null,"paymentRatio2":null,"paymentAmount2":null,"paymentNote2":null,"paymentRatio3":null,"paymentAmount3":null,"paymentNote3":null}
+{"isInternal":false,"contractName":"...","clientUnit":"...","contractAmount":null,"entrustDate":null,"projectName":"...","projectManager":null,"techManager":null,"otherMembers":null,"consultServiceContent":"...","feePayer":null,"feeRate":null,"isEstimated":"否","paymentTerms":null}
 
 文档内容：
 {{content}}`,
@@ -453,17 +484,15 @@ window.Extract = {
 
   /** 各类文档可提取的字段列表 */
   DOC_TYPE_FIELDS: {
-    tender_notice: ['announceDate', 'announceMedia', 'bidOpeningDate', 'entrustAmount'],
-    tender_doc: ['tenderDocNo', 'projectType', 'province', 'industry', 'projectName', 'tenderType', 'tenderMethod', 'orgMode', 'buildType', 'mileage', 'roadLevel', 'projectOverview', 'totalInvestment', 'entrustAmount', 'tenderUnit', 'contactInfo', 'segments', 'segmentEntrustAmounts'],
+    tender_notice: ['announceDate', 'announceMedia', 'bidOpeningDate', 'entrustAmount', 'procurementContent', 'segmentProcurementContents'],
+    tender_doc: ['tenderDocNo', 'projectType', 'province', 'industry', 'projectName', 'announceDate', 'announceMedia', 'bidOpeningDate', 'tenderType', 'tenderMethod', 'orgMode', 'buildType', 'mileage', 'roadLevel', 'projectOverview', 'procurementContent', 'totalInvestment', 'entrustAmount', 'tenderUnit', 'contactInfo', 'segments', 'segmentEntrustAmounts', 'segmentProcurementContents'],
     win_notice: ['projectName', 'winUnit', 'winAmount', 'winNoticeDate', 'sealUnit', 'tenderUnit', 'segmentName'],
     win_public: ['projectName', 'publicDate', 'winUnit', 'segmentName'],
+    win_result: ['projectName', 'publicDate', 'winUnit', 'segmentName'],
     evaluation: ['projectManager', 'techManager', 'otherMembers', 'evalDate', 'tenderUnit', 'contactInfo', 'segmentName'],
     contract: ['contractName', 'entrustDate', 'projectManager', 'techManager', 'otherMembers', 'totalInvestment',
-      'feePayer', 'feeRate', 'isEstimated',
-      'paymentRatio1', 'paymentAmount1', 'paymentNote1',
-      'paymentRatio2', 'paymentAmount2', 'paymentNote2',
-      'paymentRatio3', 'paymentAmount3', 'paymentNote3'],
-    cost_contract: ['projectName', 'industry', 'costServiceContent', 'contractName', 'contractAmount', 'clientUnit', 'entrustDate', 'projectManager', 'techManager', 'otherMembers', 'mileage', 'roadLevel', 'projectOverview'],
+      'feePayer', 'feeRate', 'isEstimated', 'paymentTerms'],
+    cost_contract: ['projectName', 'industry', 'costServiceContent', 'contractName', 'contractAmount', 'clientUnit', 'entrustDate', 'projectManager', 'techManager', 'otherMembers', 'mileage', 'roadLevel', 'projectOverview', 'paymentTerms'],
     cost_result: ['projectName', 'industry', 'costServiceContent', 'costAmount', 'mileage', 'roadLevel', 'projectOverview'],
     cost_raw_material: ['projectName', 'industry', 'costServiceContent', 'costAmount', 'mileage', 'roadLevel', 'projectOverview'],
     cost_process: ['projectName', 'industry', 'costServiceContent', 'clientUnit', 'projectManager', 'techManager', 'otherMembers'],
@@ -472,10 +501,7 @@ window.Extract = {
     // PPP咨询类
     consult_report: ['projectName', 'province', 'industry', 'totalInvestment', 'mileage', 'roadLevel', 'tenderUnit', 'projectOverview', 'consultServiceContent', 'deliverableDate'],
     consult_contract: ['contractName', 'clientUnit', 'contractAmount', 'entrustDate', 'projectName', 'projectManager', 'techManager', 'otherMembers', 'consultServiceContent',
-      'feePayer', 'feeRate', 'isEstimated',
-      'paymentRatio1', 'paymentAmount1', 'paymentNote1',
-      'paymentRatio2', 'paymentAmount2', 'paymentNote2',
-      'paymentRatio3', 'paymentAmount3', 'paymentNote3'],
+      'feePayer', 'feeRate', 'isEstimated', 'paymentTerms'],
     consult_report_record: ['projectName', 'deliverableDate', 'projectManager', 'techManager', 'otherMembers'],
     consult_early_work: ['projectName', 'province', 'industry', 'totalInvestment', 'mileage', 'roadLevel', 'projectOverview']
   },
@@ -497,13 +523,14 @@ window.Extract = {
     cost_return_visit: 6,
     tender_notice: 4,
     win_public: 5,
+    win_result: 5,
     evaluation: 6,
     consult_early_work: 7
   },
 
   /** 标段级字段（与复核页保持一致） */
   SEGMENT_FIELDS: [
-    'projectName', 'entrustAmount', 'winAmount', 'winUnit', 'winNoticeDate', 'sealUnit', 'publicDate',
+    'projectName', 'procurementContent', 'entrustAmount', 'winAmount', 'winUnit', 'winNoticeDate', 'sealUnit', 'publicDate',
     'evalDate', 'tenderUnit', 'contactInfo'
   ],
 
@@ -515,7 +542,11 @@ window.Extract = {
     tenderUnit: { evaluation: 1, consult_report: 2, tender_doc: 2, consult_comparison_doc: 2, win_notice: 3, contract: 4, consult_contract: 4, tender_notice: 5, win_public: 6 },
     contactInfo: { evaluation: 1, tender_doc: 2, consult_comparison_doc: 2, win_notice: 3, contract: 4, tender_notice: 5, win_public: 6 },
     evalDate: { evaluation: 1 },
-    bidOpeningDate: { tender_notice: 1 },
+    announceDate: { tender_doc: 1, consult_comparison_doc: 1, tender_notice: 2 },
+    announceMedia: { tender_doc: 1, consult_comparison_doc: 1, tender_notice: 2 },
+    bidOpeningDate: { tender_doc: 1, consult_comparison_doc: 1, tender_notice: 2 },
+    procurementContent: { tender_doc: 1, consult_comparison_doc: 1, tender_notice: 2 },
+    entrustAmount: { tender_doc: 1, consult_comparison_doc: 1, tender_notice: 2 },
     // 造价咨询：合同负责合同类字段，成果文件负责造价/概况类字段
     projectName: {
       consult_report: 1, consult_comparison_doc: 2, consult_contract: 3, consult_report_record: 4,
@@ -565,15 +596,7 @@ window.Extract = {
     feePayer: { consult_contract: 1, contract: 1 },
     feeRate: { consult_contract: 1, contract: 1 },
     isEstimated: { consult_contract: 1, contract: 1 },
-    paymentRatio1: { consult_contract: 1, contract: 1 },
-    paymentAmount1: { consult_contract: 1, contract: 1 },
-    paymentNote1: { consult_contract: 1, contract: 1 },
-    paymentRatio2: { consult_contract: 1, contract: 1 },
-    paymentAmount2: { consult_contract: 1, contract: 1 },
-    paymentNote2: { consult_contract: 1, contract: 1 },
-    paymentRatio3: { consult_contract: 1, contract: 1 },
-    paymentAmount3: { consult_contract: 1, contract: 1 },
-    paymentNote3: { consult_contract: 1, contract: 1 }
+    paymentTerms: { consult_contract: 1, cost_contract: 1, contract: 1 }
   },
 
   /**
@@ -614,21 +637,60 @@ window.Extract = {
    * @param {string} content - 文档 Markdown 内容
    * @returns {Promise<Object>} 提取结果 JSON 对象
    */
-  async extractFromDocument(docType, content) {
+  async extractFromDocument(docType, content, options = {}) {
     // 1. 获取对应 Prompt 模板
     const promptTemplate = this.PROMPTS[docType];
     if (!promptTemplate) {
       throw new Error(`不支持的文档类型: ${docType}`);
     }
 
-    // 2. 将 content 替换为实际文档内容
-    const prompt = promptTemplate.replace('{{content}}', content);
+    // 2. 注入当前项目类别约束（共用合同只提取当前业务对应的费用/回款条款）
+    const categoryContext = this._buildProjectCategoryContext(options.categoryCode);
+    const prompt = promptTemplate
+      .replace('{{projectCategoryContext}}', categoryContext)
+      .replace('{{content}}', content);
 
     // 3. 调用阿里百炼模型 API
     const result = await window.API.callModel(prompt);
 
     // 4. 返回提取结果（API 已返回 JSON 对象）
     return result;
+  },
+
+  /**
+   * 生成项目类别约束文案（用于共用合同按当前项目类别摘录对应费用条款）
+   * @param {string} categoryCode - tender / consult / cost
+   * @returns {string}
+   * @private
+   */
+  _buildProjectCategoryContext(categoryCode) {
+    const map = {
+      tender: {
+        label: '招标代理',
+        fee: '招标代理费/招标代理服务费/代理服务费',
+        others: 'PPP咨询费、造价咨询费及其他业务费用'
+      },
+      consult: {
+        label: 'PPP咨询',
+        fee: 'PPP咨询费/咨询服务费',
+        others: '招标代理费、造价咨询费及其他业务费用'
+      },
+      cost: {
+        label: '造价咨询',
+        fee: '造价咨询费/造价咨询服务费',
+        others: '招标代理费、PPP咨询费及其他业务费用'
+      }
+    };
+    const info = map[String(categoryCode || '').trim()];
+    if (!info) return '';
+    return `
+当前归档项目类别：${info.label}
+重要：本合同可能由多个业务共用（同一合同同时包含招标代理费、PPP咨询费、造价咨询费等不同业务的费用）。提取回款相关字段（paymentTerms、feeRate、feePayer、isEstimated，以及 contractAmount 若存在）时，必须只提取与当前项目类别「${info.label}」对应的「${info.fee}」部分：
+- 只摘录/归纳当前类别费用的付款阶段、比例、金额、付款条件及时间节点；
+- 忽略 ${info.others} 等其他业务的费用和付款条款，不得将不同业务的费用合并或混在一起；
+- paymentTerms 中明确写明所摘录的费用名称，如「${info.fee}：...」；
+- 如果合同只有统一总付款条款、未按费用类别分别约定，则按原文提取并注明为合同统一付款条款；如果无法判断哪部分属于当前类别费用，返回 null，不要返回其他类别费用的条款。
+`;
   },
 
   /**
@@ -721,7 +783,8 @@ window.Extract = {
 
     const winNoticeFiles = extractedFiles.filter(f => f.docType === 'win_notice');
     const winPublicFiles = extractedFiles.filter(f => f.docType === 'win_public');
-    const segmentFiles = [...winNoticeFiles, ...winPublicFiles];
+    const winResultFiles = extractedFiles.filter(f => f.docType === 'win_result');
+    const segmentFiles = [...winNoticeFiles, ...winPublicFiles, ...winResultFiles];
     const isCostProject = !!(projectInfo && (projectInfo.categoryCode || projectInfo.category_code) === 'cost');
     const hasMultipleSegments = !isCostProject && (
       projectSegments.length > 1
@@ -775,11 +838,21 @@ window.Extract = {
       }
     }
 
-    // 4b. 从招标文件提取各标段最高限价 → segmentData[segNo].entrustAmount
+    // 4b. 从招标文件（第一章采购/招标公告）提取各标段最高限价/采购内容 → segmentData
     const tenderDocFiles = extractedFiles.filter(f => f.docType === 'tender_doc');
     for (const tdFile of tenderDocFiles) {
       if (!tdFile.extracted) continue;
       this._applySegmentEntrustAmounts(tdFile.extracted, segmentData, projectSegments);
+      this._applySegmentProcurementContents(tdFile.extracted, segmentData, projectSegments);
+    }
+
+    // 4c. 招标公告截图作为补充来源：仅在采购文件未提供对应标段内容时回填
+    if (hasMultipleSegments) {
+      const tenderNoticeFiles = extractedFiles.filter(f => f.docType === 'tender_notice');
+      for (const noticeFile of tenderNoticeFiles) {
+        if (!noticeFile.extracted) continue;
+        this._applySegmentProcurementContents(noticeFile.extracted, segmentData, projectSegments);
+      }
     }
 
     // 5. 遍历所有字段，收集各来源中的值（支持同docType多文件合并）
@@ -811,6 +884,13 @@ window.Extract = {
           && String(extracted.projectNo).trim() !== ''
         ) {
           rawValue = extracted.projectNo;
+        }
+        // 兼容历史合同提取结果（旧版三期字段）→ 合并为单条回款条款
+        if (
+          (rawValue === null || rawValue === undefined || String(rawValue).trim() === '')
+          && fieldKey === 'paymentTerms'
+        ) {
+          rawValue = this._legacyPaymentTermsFromExtracted(extracted);
         }
 
         if (!(fieldKey in extracted) && !(fieldKey === 'tenderDocNo' && rawValue != null)) continue;
@@ -1074,6 +1154,66 @@ window.Extract = {
       if (!segmentData[segNo]) segmentData[segNo] = {};
       if (!segmentData[segNo].entrustAmount) {
         segmentData[segNo].entrustAmount = amount;
+      }
+    });
+  },
+
+  /**
+   * 将旧版三期回款字段拼接成单条回款条款（仅兼容历史提取结果）
+   * @param {Object} extracted
+   * @returns {string|null}
+   * @private
+   */
+  _legacyPaymentTermsFromExtracted(extracted) {
+    if (!extracted || typeof extracted !== 'object') return null;
+    const parts = [];
+    for (let i = 1; i <= 3; i += 1) {
+      const ratio = extracted[`paymentRatio${i}`];
+      const amount = extracted[`paymentAmount${i}`];
+      const note = extracted[`paymentNote${i}`];
+      const bits = [];
+      if (ratio !== null && ratio !== undefined && String(ratio).trim() !== '') bits.push(`${ratio}%`);
+      if (amount !== null && amount !== undefined && String(amount).trim() !== '') bits.push(`${amount}万元`);
+      if (note !== null && note !== undefined && String(note).trim() !== '') bits.push(String(note).trim());
+      if (bits.length) parts.push(`第${i}期：${bits.join('，')}`);
+    }
+    return parts.length ? parts.join('；') : null;
+  },
+
+  /**
+   * 将招标公告 segmentProcurementContents 写入 segmentData[segNo].procurementContent
+   * @param {Object} noticeExtracted
+   * @param {Object} segmentData
+   * @param {Array<{name?: string}>} projectSegments
+   * @private
+   */
+  _applySegmentProcurementContents(noticeExtracted, segmentData, projectSegments) {
+    const list = noticeExtracted?.segmentProcurementContents;
+    if (!Array.isArray(list) || list.length === 0) return;
+    const projectSegs = Array.isArray(projectSegments) ? projectSegments : [];
+
+    list.forEach((item, index) => {
+      if (!item) return;
+      const rawContent = item.procurementContent;
+      if (rawContent === null || rawContent === undefined || String(rawContent).trim() === '') return;
+      const content = String(rawContent).trim();
+
+      let segNo = 0;
+      const segName = item.segmentName ? String(item.segmentName).trim() : '';
+      if (segName && projectSegs.length > 0) {
+        segNo = window.Utils.fuzzyMatchSegmentName(segName, projectSegs);
+      }
+      if (segNo === 0 && projectSegs.length > index) {
+        segNo = index + 1;
+      }
+      if (segNo === 0 && list.length === 1) {
+        segNo = 1;
+      }
+      if (segNo === 0) return;
+
+      if (!segmentData[segNo]) segmentData[segNo] = {};
+      if (!segmentData[segNo].procurementContent) {
+        segmentData[segNo].procurementContent = content;
       }
     });
   }

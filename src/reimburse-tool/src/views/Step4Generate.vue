@@ -88,9 +88,6 @@
             <div class="result-item">📁 {{ folderName }}</div>
             <div class="result-item">📄 {{ excelFileName }}</div>
             <div v-for="mf in mergedFiles" :key="mf" class="result-item">📄 {{ mf }}</div>
-            <div v-if="costRecordMessage" class="result-item" :style="{ color: costRecordFailed ? '#e6a23c' : '#67c23a' }">
-              💰 {{ costRecordMessage }}
-            </div>
           </div>
           <!-- PDF文件信息 -->
           <div v-if="pdfInfos.length > 0" class="pdf-info-list">
@@ -140,7 +137,6 @@ import { useSessionStore } from '../stores/session'
 import { useFormStore } from '../stores/form'
 import { useSettingsStore } from '../stores/settings'
 import { useHistoryStore } from '../stores/history'
-import { apiRequest } from '../services/api'
 import { CATEGORIES } from '../utils/constants'
 import { archiveInvoices } from '../services/archiver'
 import { generateExcel } from '../services/excelGenerator'
@@ -172,8 +168,6 @@ const printLayout = ref('twoPerPage')
 const completedSteps = ref([])
 const pdfInfos = ref([])
 const mergeWarnings = ref([])
-const costRecordMessage = ref('')
-const costRecordFailed = ref(false)
 // 兼容模式：HTTP 非安全上下文 / 浏览器无 File System Access API 时，结果打包 ZIP 下载
 const compatOutput = !hasFsaSupport()
 
@@ -227,17 +221,8 @@ function formatMoney(num) {
   })
 }
 
-// 本次报销计入财务成本的金额（元）：报销总额扣除「代理费及标书款」，四舍五入到分
-const costAmountYuan = computed(() => {
-  const total = Number(formStore.totalAmount) || 0
-  const agencyFee = Number(formStore.agencyFee) || 0
-  return Math.max(0, Math.round((total - agencyFee) * 100) / 100)
-})
-
 async function execute() {
   executing.value = true
-  costRecordMessage.value = ''
-  costRecordFailed.value = false
   archivePhase.value = false
   excelPhase.value = false
   archiveProgress.value = 0
@@ -464,32 +449,6 @@ async function execute() {
       folderName: folderName.value,
       excelFileName: excelFileName.value
     })
-
-    // 8. 生成报销单后，将本次报销金额（不含代理费及标书款）写入财务工作台成本记录（差旅费）
-    try {
-      if (!formStore.projectId) throw new Error('未选择归档项目')
-      if (costAmountYuan.value <= 0) throw new Error('可计入成本的报销金额为 0')
-      const res = await apiRequest('/records', {
-        method: 'POST',
-        body: {
-          taskId: task.id,
-          projectId: formStore.projectId,
-          amountYuan: costAmountYuan.value,
-          reason: formStore.reason,
-          folderName: folderName.value,
-          excelFileName: excelFileName.value
-        }
-      })
-      const amount = costAmountYuan.value.toFixed(2)
-      costRecordMessage.value = res?.already
-        ? `财务工作台已存在该报销单的成本记录（差旅费 ¥${amount}），未重复生成`
-        : `已写入财务工作台：差旅费成本 ¥${amount}（生成当天）`
-    } catch (recordErr) {
-      console.error('写入财务成本记录失败：', recordErr)
-      costRecordFailed.value = true
-      costRecordMessage.value = `写入财务工作台失败：${recordErr.message}（报销单与文件已正常生成）`
-      ElMessage.warning(costRecordMessage.value)
-    }
   } catch (e) {
     console.error('归档或生成失败：', e)
     ElMessage.error(`操作失败：${e.message}`)

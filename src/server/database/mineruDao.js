@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { getDatabase } = require('./init');
 
 const TASK_COLS = `
-  id, user_id, username, file_abs_path, content_hash, file_id,
+  id, user_id, username, file_abs_path, content_hash, file_id, provider,
   mineru_task_id, queue_status, mineru_status, has_error, remark,
   result_zip_path, result_dir_path, md_path, content_list_path, document_text,
   created_at, updated_at, started_at, finished_at
@@ -107,19 +107,21 @@ function findOrEnqueue({
   contentHash,
   fileId = null,
   forceNew = false,
+  provider = 'local',
 }) {
   const now = utcNow();
   const database = db();
+  const safeProvider = provider === 'official' ? 'official' : 'local';
 
   const run = database.transaction(() => {
     if (!forceNew) {
       const existing = database.prepare(`
         SELECT ${TASK_COLS} FROM mineru_tasks
-        WHERE user_id = ? AND content_hash = ?
+        WHERE user_id = ? AND content_hash = ? AND COALESCE(provider, 'local') = ?
           AND queue_status IN ('queued', 'uploading', 'running')
         ORDER BY created_at ASC
         LIMIT 1
-      `).get(userId, contentHash);
+      `).get(userId, contentHash, safeProvider);
 
       if (existing) {
         return { row: existing, merged: true };
@@ -129,9 +131,9 @@ function findOrEnqueue({
     const id = crypto.randomUUID();
     database.prepare(`
       INSERT INTO mineru_tasks (
-        id, user_id, username, file_abs_path, content_hash, file_id,
+        id, user_id, username, file_abs_path, content_hash, file_id, provider,
         queue_status, has_error, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?)
     `).run(
       id,
       userId,
@@ -139,6 +141,7 @@ function findOrEnqueue({
       fileAbsPath,
       contentHash,
       fileId,
+      safeProvider,
       now,
       now
     );
@@ -207,7 +210,7 @@ function claimNext(maxConcurrent = 2) {
  */
 function update(id, fields) {
   const allowed = [
-    'user_id', 'username', 'file_abs_path', 'content_hash', 'file_id',
+    'user_id', 'username', 'file_abs_path', 'content_hash', 'file_id', 'provider',
     'mineru_task_id', 'queue_status', 'mineru_status', 'has_error', 'remark',
     'result_zip_path', 'result_dir_path', 'md_path', 'content_list_path', 'document_text',
     'started_at', 'finished_at',

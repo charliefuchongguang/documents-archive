@@ -294,38 +294,193 @@ function formValue(formData, key) {
 }
 
 /**
+ * 从回款条款文本中提取比例/金额指标
+ */
+function parsePaymentSegmentMetrics(segment) {
+  const seg = String(segment || '');
+  let ratio = null;
+  const ratioRe = /(\d+(?:\.\d+)?)\s*[%％]/g;
+  let m;
+  while ((m = ratioRe.exec(seg))) {
+    const before = seg.slice(Math.max(0, m.index - 6), m.index);
+    if (/下浮|上浮|费率|税率|折扣/.test(before)) continue;
+    ratio = Number(m[1]);
+    break;
+  }
+  let amount = null;
+  const amountRe = /(?:(?:人民币|RMB|¥|￥)\s*)?(\d[\d,]*(?:\.\d+)?)\s*(万元|万|元)/g;
+  while ((m = amountRe.exec(seg))) {
+    const before = seg.slice(Math.max(0, m.index - 12), m.index);
+    if (/(?:合同金额|合同价款|合同总价|总金额|项目总投资|总投资|中标金额)\s*(?:为|是|：|:)?\s*(?:人民币|¥|￥)?\s*$/.test(before)) {
+      continue;
+    }
+    let n = Number(m[1].replace(/,/g, ''));
+    if (!Number.isFinite(n)) continue;
+    if (m[2] === '元') n /= 10000;
+    amount = Number(n.toFixed(4));
+    break;
+  }
+  return { ratio, amount };
+}
+
+function hasPaymentVerb(text) {
+  return /支付|付款|付清|付至|付给|结清|拨付|一次性付|款项/.test(String(text || ''));
+}
+
+/**
+ * 分析回款条款文本，生成回款分期
+ * - 按换行/分号/句号及 1. 2. 第1期 等编号切分
+ * - 同一句内出现多个比例/金额/付款动作时再按逗号细分
+ * - 没有分期信息时返回一整期（note 为条款原文）
+ */
+function parsePaymentTermsText(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+
+  let normalized = raw.replace(/\r/g, '\n');
+  // 列表编号或「第X期」前插入换行
+  normalized = normalized.replace(
+    /(^|[\s；;。])\s*(?:[（(]\d+[）)]|\d+[、.．)）](?!\d)|第[一二三四五六七八九十百\d]+[期笔次]|[①②③④⑤⑥⑦⑧⑨⑩])\s*/g,
+    '$1\n'
+  );
+  normalized = normalized.replace(/[；;。]/g, '\n');
+
+  const baseParts = normalized.split('\n')
+    .map((s) => s.replace(/^[\s,，:：、]+|[\s,，；;。]+$/g, '').trim())
+    .filter(Boolean);
+
+  const chunks = [];
+  for (const part of baseParts) {
+    const percentCount = (part.match(/[%％]/g) || []).length;
+    const verbCount = (part.match(/支付|付款|付清|付至|付给|结清|拨付/g) || []).length;
+    const amountCount = (part.match(/(?:(?:人民币|RMB|¥|￥)\s*)?\d[\d,]*(?:\.\d+)?\s*(?:万元|万|元)/g) || []).length;
+    if (percentCount >= 2 || verbCount >= 2 || amountCount >= 2) {
+      const commaParts = part.split(/[，,]/).map((s) => s.trim()).filter(Boolean);
+      if (commaParts.length > 1) {
+        chunks.push(...commaParts);
+      } else {
+        const splitMarked = part.replace(
+          /([%％]|万元|万|元)\s*(?=(?:剩余|余款|尾款|其余|余下|验收|提交|完成|签订|批复|审计|结算|质保|收到|中标))/g,
+          '$1\n'
+        );
+        const conditionParts = splitMarked
+          .split(/\n|(?=(?:剩余|余款|尾款|其余|余下))/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        chunks.push(...(conditionParts.length > 1 ? conditionParts : [part]));
+      }
+    } else {
+      chunks.push(part);
+    }
+  }
+
+  const batches = [];
+  let pending = '';
+  for (const chunk of chunks) {
+    const note = chunk.replace(/^[\s,，:：、]+|[\s,，；;。]+$/g, '').trim();
+    if (!note) continue;
+    const metrics = parsePaymentSegmentMetrics(note);
+    const isAlias = /^(?:即|折合?|相当于|约合?|合?计|总计|共计|小写)/.test(note);
+    if (isAlias && batches.length > 0) {
+      const last = batches[batches.length - 1];
+      if (metrics.amount != null && last.amount == null) last.amount = metrics.amount;
+      if (metrics.ratio != null && last.ratio == null) last.ratio = metrics.ratio;
+      last.note = [last.note, note].filter(Boolean).join('，');
+      continue;
+    }
+    const hasMetric = metrics.ratio != null || metrics.amount != null;
+    if (!hasMetric && !hasPaymentVerb(note)) {
+      pending = pending ? `${pending}，${note}` : note;
+      continue;
+    }
+    const finalNote = pending ? `${pending}，${note}` : note;
+    pending = '';
+    const merged = parsePaymentSegmentMetrics(finalNote);
+    batches.push({
+      index: batches.length + 1,
+      ratio: merged.ratio,
+      amount: merged.amount,
+      note: finalNote
+    });
+  }
+  if (pending) {
+    if (batches.length === 0) {
+      batches.push({ index: 1, ratio: null, amount: null, note: pending });
+    } else {
+      const last = batches[batches.length - 1];
+      last.note = last.note ? `${last.note}，${pending}` : pending;
+    }
+  }
+  if (batches.length === 0) {
+    batches.push({ index: 1, ratio: null, amount: null, note: raw });
+  }
+  return batches;
+}
+
+/**
  * 读取项目侧回款条款（项目归档合同提取字段）
+ * - 新数据：单字段 paymentTerms 文本，解析生成回款分期；无分期信息则一期展示
+ * - 历史数据：兼容旧版 paymentRatio1/2/3 等字段
  */
 function readPaymentTerms(formData) {
   if (!formData) return null;
   const feePayer = String(formValue(formData, 'feePayer') || '').trim();
   const feeRate = String(formValue(formData, 'feeRate') || '').trim();
   const isEstimated = ['是', '1', 'true', true, 1].includes(formValue(formData, 'isEstimated'));
-  const batches = [];
-  let totalWan = 0;
-  let hasAny = false;
-  for (let i = 1; i <= 3; i += 1) {
-    const ratioRaw = formValue(formData, `paymentRatio${i}`);
-    const amountRaw = formValue(formData, `paymentAmount${i}`);
-    const note = String(formValue(formData, `paymentNote${i}`) || '').trim();
-    const ratio = ratioRaw === '' || ratioRaw == null ? null : Number(ratioRaw);
-    const amount = amountRaw === '' || amountRaw == null ? null : Number(amountRaw);
-    if ((ratio !== null && Number.isFinite(ratio)) || (amount !== null && Number.isFinite(amount))) {
-      hasAny = true;
-      const safeRatio = ratio !== null && Number.isFinite(ratio) ? ratio : null;
-      const safeAmount = amount !== null && Number.isFinite(amount) ? amount : null;
-      if (safeAmount !== null) totalWan += safeAmount;
-      batches.push({ index: i, ratio: safeRatio, amount: safeAmount, note });
+  const rawText = String(formValue(formData, 'paymentTerms') || '').trim();
+
+  let batches = [];
+  if (rawText) {
+    batches = parsePaymentTermsText(rawText);
+  } else {
+    // 历史数据：旧版固定 1-3 期字段
+    for (let i = 1; i <= 3; i += 1) {
+      const ratioRaw = formValue(formData, `paymentRatio${i}`);
+      const amountRaw = formValue(formData, `paymentAmount${i}`);
+      const note = String(formValue(formData, `paymentNote${i}`) || '').trim();
+      const ratio = ratioRaw === '' || ratioRaw == null ? null : Number(ratioRaw);
+      const amount = amountRaw === '' || amountRaw == null ? null : Number(amountRaw);
+      if ((ratio !== null && Number.isFinite(ratio)) || (amount !== null && Number.isFinite(amount))) {
+        const safeRatio = ratio !== null && Number.isFinite(ratio) ? ratio : null;
+        const safeAmount = amount !== null && Number.isFinite(amount) ? amount : null;
+        batches.push({ index: batches.length + 1, ratio: safeRatio, amount: safeAmount, note });
+      }
     }
   }
-  if (!feePayer && !feeRate && !hasAny) return null;
+
+  // 有合同金额且条款只给比例时，换算每期金额
+  const contractAmountRaw = formValue(formData, 'contractAmount');
+  const contractAmount = contractAmountRaw === '' || contractAmountRaw == null ? null : Number(contractAmountRaw);
+  if (contractAmount !== null && Number.isFinite(contractAmount) && contractAmount > 0) {
+    batches.forEach((b) => {
+      if (b.amount == null && b.ratio != null) {
+        b.amount = Number((contractAmount * b.ratio / 100).toFixed(4));
+      }
+    });
+    if (batches.length === 1 && batches[0].amount == null && batches[0].ratio == null) {
+      batches[0].amount = Number(contractAmount.toFixed(4));
+    }
+  }
+
+  const hasAny = batches.length > 0;
+  if (!feePayer && !feeRate && !hasAny && !rawText) return null;
+  let totalWan = 0;
+  let hasAmount = false;
+  batches.forEach((b) => {
+    if (b.amount != null && Number.isFinite(b.amount)) {
+      totalWan += b.amount;
+      hasAmount = true;
+    }
+  });
+  const totalWanValue = hasAmount ? Number(totalWan.toFixed(4)) : null;
   return {
     feePayer,
     feeRate,
     isEstimated,
+    rawText,
     batches,
-    totalWan: hasAny ? Number(totalWan.toFixed(4)) : null,
-    totalCents: hasAny ? financeService.toCents(totalWan) : null
+    totalWan: totalWanValue,
+    totalCents: totalWanValue != null ? financeService.toCents(totalWanValue) : null
   };
 }
 

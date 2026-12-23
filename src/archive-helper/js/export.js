@@ -134,7 +134,8 @@ const date = dayjs().format('YYYYMMDD');
       '序号', '合同名称', '对方企业名称', '合同性质', '合同内容',
       '项目负责人', '技术负责人', '合同日期', '代理费金额（万元）',
       '应贴花金额（元）', '已贴花金额（元）', '份数', '存档日期',
-      '汇总纳税', '统一社会信用代码', '付款类',
+      // '汇总纳税',
+      '统一社会信用代码', '付款类',
       '所属合同', '子合同数',
       '合同金额（万元）', '来源'
     ];
@@ -153,7 +154,7 @@ const date = dayjs().format('YYYYMMDD');
       c.stampTaxPaid == null ? '' : c.stampTaxPaid,
       c.copies == null ? '' : c.copies,
       c.archiveDate || '',
-      c.isConsolidatedTax ? '是' : '否',
+      // c.isConsolidatedTax ? '是' : '否',
       c.creditCodeRaw || '',
       c.isPayment ? '是' : '否',
       c.parentContractId || '',

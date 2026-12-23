@@ -227,6 +227,7 @@ function initDatabase() {
         file_abs_path TEXT NOT NULL,
         content_hash TEXT NOT NULL,
         file_id TEXT,
+        provider TEXT DEFAULT 'local',
         mineru_task_id TEXT,
         queue_status TEXT NOT NULL,
         mineru_status TEXT,
@@ -298,6 +299,7 @@ function initDatabase() {
       'ALTER TABLE files ADD COLUMN mineru_output_dir TEXT',
       'ALTER TABLE files ADD COLUMN content_hash TEXT',
       'ALTER TABLE files ADD COLUMN local_path TEXT',
+      "ALTER TABLE mineru_tasks ADD COLUMN provider TEXT DEFAULT 'local'",
       'ALTER TABLE projects ADD COLUMN review_comment TEXT DEFAULT \'\'',
       'ALTER TABLE projects ADD COLUMN reviewed_by TEXT',
       'ALTER TABLE projects ADD COLUMN reviewed_by_name TEXT',
@@ -720,7 +722,7 @@ function migrateBoardSettingsSeed(db) {
 }
 
 /**
- * 费用类别字典种子（先定 6 类，后续管理员可加）
+ * 费用类别字典种子（成本类只保留“成本”，不再细分专家费/差旅费等）
  * @param {import('better-sqlite3').Database} db
  */
 function migrateFinanceSeed(db) {
@@ -728,9 +730,8 @@ function migrateFinanceSeed(db) {
     { key: 'bid_doc_fee', name: '标书款', flowTypes: 'invoice,receipt', scope: 'income', sort: 10 },
     { key: 'agency_fee', name: '代理费', flowTypes: 'invoice,receipt', scope: 'income', sort: 20 },
     { key: 'deposit', name: '保证金', flowTypes: 'invoice,receipt,refund', scope: 'single', sort: 30 },
-    { key: 'expert_fee', name: '专家费', flowTypes: 'cost', scope: 'cost', sort: 40 },
-    { key: 'travel_fee', name: '差旅费', flowTypes: 'cost', scope: 'cost', sort: 50 },
-    { key: 'other', name: '其他', flowTypes: 'invoice,receipt,cost', scope: 'auto', sort: 60 }
+    { key: 'cost', name: '成本', flowTypes: 'cost', scope: 'cost', sort: 40 },
+    { key: 'other', name: '其他', flowTypes: 'invoice,receipt', scope: 'auto', sort: 60 }
   ];
   const stmt = db.prepare(`
     INSERT OR IGNORE INTO finance_categories (key, name, flow_types, summary_scope, sort_order)
@@ -739,6 +740,22 @@ function migrateFinanceSeed(db) {
   for (const s of seeds) {
     try { stmt.run(s.key, s.name, s.flowTypes, s.scope, s.sort); } catch (e) { /* 忽略 */ }
   }
+  // 成本类别简化迁移：历史成本流水统一归入“成本”，去掉其他类别的成本细分能力
+  try {
+    db.prepare("UPDATE finance_flows SET category_key = 'cost' WHERE flow_type = 'cost' AND category_key <> 'cost'").run();
+    db.prepare("DELETE FROM finance_categories WHERE key IN ('expert_fee', 'travel_fee')").run();
+    const rows = db.prepare("SELECT key, flow_types FROM finance_categories WHERE key <> 'cost'").all();
+    const updateFlowTypes = db.prepare('UPDATE finance_categories SET flow_types = ? WHERE key = ?');
+    const disableCategory = db.prepare('UPDATE finance_categories SET enabled = 0 WHERE key = ?');
+    for (const row of rows) {
+      const types = String(row.flow_types || '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => t && t !== 'cost');
+      if (types.length > 0) updateFlowTypes.run(types.join(','), row.key);
+      else disableCategory.run(row.key);
+    }
+  } catch (e) { /* 忽略 */ }
   try {
     db.exec('CREATE INDEX IF NOT EXISTS idx_finance_flows_project ON finance_flows(project_id, occur_date)');
     db.exec('CREATE INDEX IF NOT EXISTS idx_finance_flows_date ON finance_flows(occur_date)');
