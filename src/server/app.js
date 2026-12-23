@@ -25,6 +25,7 @@ const departmentRulesRoutes = require('./routes/departmentRules');
 const boardRoutes = require('./routes/board');
 const financeRoutes = require('./routes/finance');
 const reimburseRoutes = require('./routes/reimburse');
+const financeToolsRoutes = require('./routes/financeTools');
 const { deptRouter, roleRouter, userRouter } = require('./routes/userMgmt');
 
 // 创建 Express 实例
@@ -60,6 +61,7 @@ app.use('/api/department-rules', departmentRulesRoutes);
 app.use('/api/board', boardRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api/reimburse', reimburseRoutes);
+app.use('/api/finance-tools', financeToolsRoutes);
 app.use('/api/departments', deptRouter);
 app.use('/api/roles', roleRouter);
 app.use('/api/users', userRouter);

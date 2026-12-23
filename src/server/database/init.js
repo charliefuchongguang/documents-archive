@@ -269,9 +269,71 @@ function initDatabase() {
         PRIMARY KEY (project_id, segment_no),
         FOREIGN KEY (project_id) REFERENCES projects(id)
       );
+
+      -- ============ 财务工具箱（出纳工具） ============
+      -- 对账单管理中心：标准化银行流水明细（dedup_key 唯一，重复导入自动忽略）
+      CREATE TABLE IF NOT EXISTS fin_statements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        month_key TEXT NOT NULL,
+        transaction_time TEXT,
+        time_parse_failed INTEGER NOT NULL DEFAULT 0,
+        voucher_no TEXT,
+        debit_credit TEXT,
+        amount_out REAL,
+        amount_in REAL,
+        counterparty_acct TEXT,
+        counterparty_bank_no TEXT,
+        counterparty TEXT,
+        counterparty_bank_name TEXT,
+        purpose TEXT,
+        abstract TEXT,
+        remarks TEXT,
+        balance REAL,
+        balance_raw TEXT,
+        source_file TEXT NOT NULL,
+        source_row INTEGER NOT NULL,
+        source_sheet TEXT,
+        batch_id INTEGER NOT NULL,
+        dedup_key TEXT NOT NULL UNIQUE,
+        imported_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS fin_import_batches (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_file TEXT NOT NULL,
+        imported_at TEXT NOT NULL,
+        total_rows INTEGER NOT NULL DEFAULT 0,
+        inserted INTEGER NOT NULL DEFAULT 0,
+        skipped_duplicate INTEGER NOT NULL DEFAULT 0,
+        time_parse_failed INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'success',
+        per_month TEXT
+      );
+
+      -- 财务工具历史任务（保证金查询 / 回款关联 / 银行回单核对），JSON 快照，财务共享可见
+      CREATE TABLE IF NOT EXISTS fin_tool_tasks (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        data TEXT NOT NULL,
+        created_by TEXT,
+        created_by_name TEXT,
+        created_at TEXT NOT NULL,
+        updated_by TEXT,
+        updated_by_name TEXT,
+        updated_at TEXT NOT NULL
+      );
     `;
 
     db.exec(createTables);
+
+    try {
+      db.exec('CREATE INDEX IF NOT EXISTS idx_fin_statements_month_time ON fin_statements(month_key, transaction_time)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_fin_statements_time ON fin_statements(transaction_time)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_fin_statements_source ON fin_statements(source_file)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_fin_statements_batch ON fin_statements(batch_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_fin_tool_tasks_type ON fin_tool_tasks(type, created_at)');
+    } catch (e) { /* 忽略 */ }
 
     // MinerU 全局任务表索引（对齐 hegui mineru_tasks）
     try {
