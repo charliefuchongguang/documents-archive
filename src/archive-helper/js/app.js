@@ -77,6 +77,9 @@ function parseRoute() {
   if (path === '/tools/reimburse') {
     return { path, name: 'tools-reimburse', params: {} };
   }
+  if (path === '/tools/finance-toolbox') {
+    return { path, name: 'tools-finance-toolbox', params: {} };
+  }
 
   // 工作台（显式入口）
   if (path === '/workbench') {
@@ -331,6 +334,9 @@ const app = Vue.createApp({
         <tools-reimburse-page
           v-else-if="currentPage === 'tools-reimburse'"
         />
+        <tools-finance-toolbox-page
+          v-else-if="currentPage === 'tools-finance-toolbox'"
+        />
       </app-shell>
 
       <settings-dialog v-if="!showLogin" v-model:visible="showSettings" :user="currentUser" @logout="logout" />
@@ -410,7 +416,7 @@ app.component('app-shell', {
       const u = this.user;
       return !!(u && (u.role === 'admin' || u.roleCode === 'admin'));
     },
-    canUseFinanceWorkbench() {
+    canUseFinanceTools() {
       const u = this.user;
       return !!(u && ['admin', 'finance'].includes(u.roleCode || u.role));
     },
@@ -429,7 +435,8 @@ app.component('app-shell', {
         'board-detail': '项目看板详情',
         'finance': '财务工作台',
         'board-settings': '看板配置',
-        'tools-reimburse': '差旅费报销'
+        'tools-reimburse': '差旅费报销',
+        'tools-finance-toolbox': '财务工具箱'
       };
       return map[name] || '档案归档助手';
     },
@@ -486,7 +493,7 @@ app.component('app-shell', {
           <div class="shell-nav-group">业务</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('board') }" role="button" tabindex="0"
                @click="go('#/board')" @keydown.enter="go('#/board')">项目看板</div>
-          <div v-if="canUseFinanceWorkbench" class="shell-nav-item" :class="{ 'is-active': navActive('finance') }" role="button" tabindex="0"
+          <div v-if="canUseFinanceTools" class="shell-nav-item" :class="{ 'is-active': navActive('finance') }" role="button" tabindex="0"
                @click="go('#/finance')" @keydown.enter="go('#/finance')">财务工作台</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('home') }" role="button" tabindex="0"
                @click="go('#/projects')" @keydown.enter="go('#/projects')">项目归档</div>
@@ -498,6 +505,8 @@ app.component('app-shell', {
           <div class="shell-nav-group">常用工具</div>
           <div class="shell-nav-item" :class="{ 'is-active': navActive('tools-reimburse') }" role="button" tabindex="0"
                @click="go('#/tools/reimburse')" @keydown.enter="go('#/tools/reimburse')">差旅费报销</div>
+          <div v-if="canUseFinanceTools" class="shell-nav-item" :class="{ 'is-active': navActive('tools-finance-toolbox') }" role="button" tabindex="0"
+               @click="go('#/tools/finance-toolbox')" @keydown.enter="go('#/tools/finance-toolbox')">财务工具箱</div>
 
           <div class="shell-nav-group">管理</div>
           <template v-if="isAdmin">
@@ -6964,6 +6973,21 @@ app.component('tools-reimburse-page', {
         src="/tools/reimburse/index.html?v=20261223-9"
         title="差旅费报销"
         style="flex: 1; width: 100%; height: 100%; border: 0; background: #fff;"
+      ></iframe>
+    </div>
+  `
+});
+
+// ============================================
+// 常用工具：财务工具箱（出纳工具，同源 iframe 内嵌，复用归档登录态）
+// ============================================
+app.component('tools-finance-toolbox-page', {
+  template: `
+    <div style="height: calc(100vh - 64px); width: 100%; display: flex; background: var(--color-surface-subtle);">
+      <iframe
+        src="/tools/finance-toolbox/index.html?v=20261223-2"
+        title="财务工具箱"
+        style="flex: 1; width: 100%; height: 100%; border: 0; background: #f6f7f9;"
       ></iframe>
     </div>
   `

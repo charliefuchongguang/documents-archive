@@ -66,4 +66,29 @@ function requireAdmin(req, res, next) {
   }
 }
 
-module.exports = { requireAuth, requireAdmin };
+/**
+ * 财务权限中间件：仅管理员与财务角色可访问（二次校验 DB 中的角色，防止 JWT 滞后）
+ * 用于财务工具箱（出纳工具）全部接口
+ */
+function requireFinance(req, res, next) {
+  if (!req.user || !req.user.userid) {
+    return res.status(403).json({ error: '仅财务人员可访问此功能' });
+  }
+  try {
+    const user = userMgmtDao.getUserWithRelations(req.user.userid);
+    if (!user || (user.status && user.status !== 'active')) {
+      return res.status(403).json({ error: '仅财务人员可访问此功能' });
+    }
+    const code = user.roleCode || user.role;
+    if (code !== 'admin' && code !== 'finance') {
+      return res.status(403).json({ error: '仅财务人员可访问此功能' });
+    }
+    req.financeUser = user;
+    next();
+  } catch (err) {
+    console.error('[认证] 财务权限校验失败:', err);
+    return res.status(500).json({ error: '权限校验失败' });
+  }
+}
+
+module.exports = { requireAuth, requireAdmin, requireFinance };

@@ -1,0 +1,125 @@
+/* 财务工具箱 · 主题（对齐归档系统设计 token） */
+:root {
+  --brand-primary: #2B7AF6;
+  --brand-primary-dark: #1a66d6;
+  --brand-text: #1f2329;
+  --brand-text-secondary: #454c55;
+  --brand-text-muted: #666e7a;
+  --brand-border: #e7e9ee;
+  --brand-bg: #f6f7f9;
+  --brand-card: #ffffff;
+  --brand-surface-subtle: #f7f8fa;
+  --brand-radius: 8px;
+  --brand-radius-input: 4px;
+  --brand-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.06);
+  --ft-success: #157347;
+  --ft-warning: #9a5a00;
+  --ft-danger: #c0392b;
+  --ft-idle: #666e7a;
+
+  --el-color-primary: #2B7AF6;
+  --el-color-primary-light-3: #5c97f8;
+  --el-color-primary-light-5: #8db4fa;
+  --el-color-primary-light-7: #bed2fc;
+  --el-color-primary-light-8: #d6e2fd;
+  --el-color-primary-light-9: #eaf1fe;
+  --el-color-primary-dark-2: #1a66d6;
+  --el-border-color: #e7e9ee;
+  --el-border-color-light: #eef0f3;
+  --el-border-color-lighter: #f2f4f7;
+  --el-fill-color-light: #f6f7f9;
+  --el-fill-color-lighter: #fafbfc;
+  --el-bg-color-page: #f6f7f9;
+  --el-text-color-primary: #1f2329;
+  --el-text-color-regular: #454c55;
+  --el-text-color-secondary: #666e7a;
+  --el-border-radius-base: 4px;
+  --el-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body {
+  color: var(--brand-text);
+  background: var(--brand-bg);
+  font-family: var(--el-font-family);
+  -webkit-font-smoothing: antialiased;
+  font-size: 13px;
+}
+
+/* 外壳 */
+.ft-layout { display: flex; height: 100%; min-height: 0; }
+.ft-side {
+  width: 176px; flex-shrink: 0; background: #fff; border-right: 1px solid var(--brand-border);
+  display: flex; flex-direction: column; padding: 14px 10px;
+}
+.ft-side-title { font-size: 15px; font-weight: 600; padding: 4px 10px 14px; display: flex; align-items: center; gap: 8px; }
+.ft-side-title .mark {
+  width: 22px; height: 22px; border-radius: 6px; background: var(--brand-primary); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600;
+}
+.ft-nav-item {
+  display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 6px; cursor: pointer;
+  color: var(--brand-text-secondary); font-size: 13px; margin-bottom: 4px; user-select: none;
+  transition: background .15s, color .15s;
+}
+.ft-nav-item:hover { background: var(--brand-surface-subtle); }
+.ft-nav-item.is-active { background: #eaf1fe; color: var(--brand-primary); font-weight: 600; }
+.ft-side-foot { margin-top: auto; padding: 10px; font-size: 12px; color: var(--brand-text-muted); border-top: 1px solid var(--brand-border); }
+.ft-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ft-header {
+  height: 48px; flex-shrink: 0; background: #fff; border-bottom: 1px solid var(--brand-border);
+  display: flex; align-items: center; justify-content: space-between; padding: 0 18px;
+}
+.ft-header-title { font-size: 14px; font-weight: 600; }
+.ft-header-sub { font-size: 12px; color: var(--brand-text-muted); margin-left: 10px; }
+.ft-body { flex: 1; overflow: auto; padding: 16px 18px 28px; min-height: 0; }
+
+/* 通用块 */
+.ft-card { background: #fff; border: 1px solid var(--brand-border); border-radius: var(--brand-radius); padding: 14px 16px; margin-bottom: 14px; }
+.ft-card-title { font-size: 13px; font-weight: 600; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ft-hint { font-size: 12px; color: var(--brand-text-muted); line-height: 1.7; }
+.ft-num { font-family: Consolas, "SFMono-Regular", Menlo, monospace; }
+.ft-amount-right { text-align: right; font-family: Consolas, "SFMono-Regular", Menlo, monospace; }
+.ft-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.ft-grow { flex: 1; min-width: 180px; }
+.ft-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.ft-stat {
+  flex: 1; min-width: 120px; background: #fff; border: 1px solid var(--brand-border); border-radius: var(--brand-radius);
+  padding: 10px 14px;
+}
+.ft-stat .label { font-size: 12px; color: var(--brand-text-muted); }
+.ft-stat .value { font-size: 20px; font-weight: 600; margin-top: 2px; font-family: Consolas, Menlo, monospace; }
+.ft-stat .value.is-success { color: var(--ft-success); }
+.ft-stat .value.is-warning { color: var(--ft-warning); }
+.ft-stat .value.is-danger { color: var(--ft-danger); }
+.ft-stat .value.is-idle { color: var(--ft-idle); }
+.ft-tag-success { color: var(--ft-success); }
+.ft-tag-warning { color: var(--ft-warning); }
+.ft-tag-danger { color: var(--ft-danger); }
+.ft-tag-idle { color: var(--ft-idle); }
+
+.ft-section-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ft-empty { padding: 24px; text-align: center; color: var(--brand-text-muted); font-size: 13px; }
+.ft-spin-wrap { padding: 4px 0; }
+.ft-upload-tip { font-size: 12px; color: var(--brand-text-muted); margin-top: 4px; }
+.ft-link { color: var(--brand-primary); cursor: pointer; }
+.ft-link:hover { text-decoration: underline; }
+.ft-mono-small { font-family: Consolas, Menlo, monospace; font-size: 12px; }
+.ft-pre {
+  background: #f7f8fa; border: 1px solid var(--brand-border); border-radius: 6px; padding: 12px 14px;
+  white-space: pre-wrap; font-family: Consolas, Menlo, monospace; font-size: 12.5px; line-height: 1.7; margin: 0;
+  max-height: 460px; overflow: auto;
+}
+.ft-dialog-list { max-height: 360px; overflow: auto; }
+.ft-bidder-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px;
+  border: 1px solid var(--brand-border); border-radius: 6px; margin-bottom: 8px; cursor: pointer;
+}
+.ft-bidder-item:hover { border-color: var(--brand-primary); background: #f5f9ff; }
+.ft-bidder-item .main { font-weight: 600; }
+.ft-bidder-item .sub { font-size: 12px; color: var(--brand-text-muted); margin-top: 2px; }
+.el-table .cell { line-height: 20px; }
+.el-table th.el-table__cell { background: #f7f8fa; color: #454c55; font-weight: 600; }
+.el-dialog__body { padding-top: 8px; }
+.el-tabs__header { margin-bottom: 12px; }
