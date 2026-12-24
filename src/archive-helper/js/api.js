@@ -5,8 +5,8 @@
 window.API = {
 
   /**
-   * 账号密码登录（用户名或手机号）
-   * @param {string} username - 用户名或手机号
+   * 账号密码登录（统一用户系统用户名）
+   * @param {string} username - 统一用户用户名
    * @param {string} password
    * @returns {Promise<Object>} 用户信息 { id, username, name, role }
    */
@@ -46,6 +46,14 @@ window.API = {
    */
   async getUserInfo() {
     return Http.get('/auth/userinfo');
+  },
+
+  /**
+   * 退出登录（作废统一登录会话）
+   * 修改记录：2026-12-23
+   */
+  async logout() {
+    return Http.post('/auth/logout', {});
   },
 
   /**

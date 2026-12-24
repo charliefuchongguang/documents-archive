@@ -1,11 +1,13 @@
 /**
- * 认证控制器 - 处理账号密码登录相关逻辑
+ * 认证控制器 - 统一登录代理
+ * 修改记录：2026-12-23 改为调用 bjzcc-api，本地仅保留影子用户与 JWT 会话
  */
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const bcrypt = require('bcryptjs');
 const config = require('../config');
-const dao = require('../database/dao');
 const userMgmtDao = require('../database/userMgmtDao');
+const unifiedAuth = require('../services/unifiedAuth');
+const shadowUser = require('../services/shadowUser');
 
 function formatAuthUser(user) {
   return {
@@ -23,51 +25,79 @@ function formatAuthUser(user) {
   };
 }
 
+function isChinaMobile(value) {
+  return /^1\d{10}$/.test(String(value || '').trim());
+}
+
+function jwtExpiresAt() {
+  const raw = String(config.jwtExpiresIn || '3h');
+  const m = raw.match(/^(\d+)([smhd])$/i);
+  let ms = 3 * 60 * 60 * 1000;
+  if (m) {
+    const n = Number(m[1]);
+    const u = m[2].toLowerCase();
+    ms = u === 's' ? n * 1000 : u === 'm' ? n * 60 * 1000 : u === 'h' ? n * 60 * 60 * 1000 : n * 24 * 60 * 60 * 1000;
+  }
+  return new Date(Date.now() + ms).toISOString();
+}
+
 module.exports = {
   /**
    * POST /api/auth/login
-   * 账号密码登录（用户名或手机号）
-   * Body: { username, password }  — username 可为用户名或手机号
+   * 账号密码登录（统一用户用户名）
+   * Body: { username, password }
    */
   async login(req, res) {
     try {
       const { username, password } = req.body;
       if (!username || !password) {
-        return res.status(400).json({ error: '请输入用户名/手机号和密码' });
+        return res.status(400).json({ error: '请输入用户名和密码' });
       }
 
       const account = String(username).trim();
-      const authUser = userMgmtDao.getUserAuthByAccount(account);
-      if (!authUser) {
-        return res.status(401).json({ error: '用户名或密码错误' });
+      if (isChinaMobile(account)) {
+        return res.status(400).json({ error: '请使用统一用户系统中的用户名登录' });
       }
 
-      if (authUser.status === 'disabled') {
-        return res.status(403).json({ error: '账号已被禁用，请联系管理员' });
+      const unifiedToken = await unifiedAuth.login(account, password);
+      const info = await unifiedAuth.getInfo(unifiedToken, false);
+      let profile = null;
+      try {
+        profile = await unifiedAuth.getProfile(unifiedToken);
+      } catch (e) {
+        console.warn('[登录] 获取统一用户资料失败:', e.message);
       }
 
-      const valid = bcrypt.compareSync(password, authUser.password_hash);
-      if (!valid) {
-        return res.status(401).json({ error: '用户名或密码错误' });
-      }
+      const user = shadowUser.upsertShadowUser({
+        uniUser: info.user,
+        roles: info.roles,
+        profile
+      });
+      const roleCode = user.roleCode || user.role || 'user';
+      const jti = crypto.randomUUID();
 
-      const user = userMgmtDao.getUserWithRelations(authUser.id);
-      const roleCode = user.roleCode || authUser.role_code || authUser.role || 'user';
-
-      // 签发 JWT（7天有效）
       const token = jwt.sign(
-        { userid: user.id, name: user.name, role: roleCode },
+        { userid: user.id, name: user.name, role: roleCode, jti },
         config.jwtSecret,
-        { expiresIn: '7d' }
+        { expiresIn: config.jwtExpiresIn }
       );
+      shadowUser.saveSession({
+        jti,
+        userId: user.id,
+        unifiedToken,
+        expiresAt: jwtExpiresAt()
+      });
 
       res.json({
         token,
         user: formatAuthUser(user)
       });
     } catch (error) {
-      console.error('登录失败:', error);
-      res.status(500).json({ error: '登录失败' });
+      const status = error.status || 500;
+      if (status >= 500) console.error('登录失败:', error);
+      res.status(status === 503 ? 503 : status === 403 ? 403 : status === 400 ? 400 : 401).json({
+        error: error.message || '登录失败'
+      });
     }
   },
 
@@ -93,7 +123,7 @@ module.exports = {
 
   /**
    * PUT /api/auth/change-password
-   * 修改密码
+   * 修改密码（转发统一接口）
    * Body: { oldPassword, newPassword }
    */
   async changePassword(req, res) {
@@ -102,26 +132,38 @@ module.exports = {
       if (!oldPassword || !newPassword) {
         return res.status(400).json({ error: '请输入旧密码和新密码' });
       }
-      if (newPassword.length < 6) {
+      if (String(newPassword).length < 6) {
         return res.status(400).json({ error: '新密码至少 6 位' });
       }
-
-      const userInfo = userMgmtDao.getUserWithRelations(req.user.userid);
-      if (!userInfo) {
-        return res.status(404).json({ error: '用户不存在' });
+      if (!req.unifiedToken) {
+        return res.status(401).json({ error: '登录已过期，请重新登录' });
       }
-
-      const fullUser = userMgmtDao.getUserAuthByUsername(userInfo.username);
-      if (!fullUser || !bcrypt.compareSync(oldPassword, fullUser.password_hash)) {
-        return res.status(401).json({ error: '旧密码不正确' });
-      }
-
-      const hash = bcrypt.hashSync(newPassword, 10);
-      userMgmtDao.resetUserPassword(req.user.userid, hash);
+      await unifiedAuth.updatePassword(req.unifiedToken, oldPassword, newPassword);
+      unifiedAuth.clearCache(req.unifiedToken);
       res.json({ message: '密码修改成功' });
     } catch (error) {
-      console.error('修改密码失败:', error);
-      res.status(500).json({ error: '修改密码失败' });
+      const status = error.status || 500;
+      if (status >= 500) console.error('修改密码失败:', error);
+      res.status(status >= 400 && status < 600 ? status : 500).json({ error: error.message || '修改密码失败' });
+    }
+  },
+
+  /**
+   * POST /api/auth/logout
+   * 退出登录：作废本地会话并通知统一接口
+   */
+  async logout(req, res) {
+    try {
+      if (req.unifiedToken) {
+        await unifiedAuth.logout(req.unifiedToken);
+      }
+      if (req.user && req.user.jti) {
+        shadowUser.deleteSession(req.user.jti);
+      }
+      res.json({ message: '已退出登录' });
+    } catch (error) {
+      console.error('退出登录失败:', error);
+      res.status(500).json({ error: '退出登录失败' });
     }
   }
 };

@@ -2,11 +2,13 @@
  * JWT 认证中间件
  * - 白名单路径不需要认证：POST /api/auth/login、GET /api/health
  * - 支持从 Authorization 头或 query.token 提取 JWT（后者供文件查看链接新标签页打开）
- * - 验证并解码 JWT，将 { userid, name, role } 附加到 req.user
+ * - 本地 JWT 之外，同步校验统一登录会话（修改记录：2026-12-23 接入统一登录）
  */
 const jwt = require('jsonwebtoken');
 const config = require('../config');
 const userMgmtDao = require('../database/userMgmtDao');
+const unifiedAuth = require('../services/unifiedAuth');
+const shadowUser = require('../services/shadowUser');
 
 // 不需要认证的路径（支持方法+路径精确匹配）
 const PUBLIC_PATHS = [
@@ -17,7 +19,7 @@ const PUBLIC_PATHS = [
 /**
  * JWT 认证中间件 - 验证请求头中的 Bearer Token 或 query 参数中的 token
  */
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   // 跳过公开路径
   if (PUBLIC_PATHS.some((p) => req.method === p.method && req.path === p.path)) {
     return next();
@@ -38,11 +40,26 @@ function requireAuth(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, config.jwtSecret);
+    if (!decoded.jti) {
+      return res.status(401).json({ error: '登录已过期，请重新登录' });
+    }
+    const session = shadowUser.getSession(decoded.jti);
+    if (!session || !session.unified_token) {
+      return res.status(401).json({ error: '登录已过期，请重新登录' });
+    }
+    await unifiedAuth.getInfo(session.unified_token, true);
     req.user = decoded;
+    req.unifiedToken = session.unified_token;
     next();
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
       return res.status(401).json({ error: '令牌已过期' });
+    }
+    if (err.status === 401) {
+      return res.status(401).json({ error: '登录已过期，请重新登录' });
+    }
+    if (err.status === 503) {
+      return res.status(503).json({ error: err.message });
     }
     return res.status(401).json({ error: '无效的认证令牌' });
   }

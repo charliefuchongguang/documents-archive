@@ -50,9 +50,9 @@ function parseRoute() {
     return { path, name: 'admin-contracts', params: {} };
   }
 
-  // 匹配 /admin-users
+  // 匹配 /admin-users：用户管理已移交统一系统，旧链接回到项目列表
   if (path === '/admin-users') {
-    return { path, name: 'admin-users', params: {} };
+    return { path: '/projects', name: 'home', params: { category: '' } };
   }
 
   // 匹配 /admin-departments（地域/分类→部门规则配置）
@@ -195,7 +195,13 @@ const app = Vue.createApp({
     /**
      * 退出登录
      */
-    logout() {
+    async logout() {
+      // 修改记录：2026-12-23 退出时同步作废统一登录会话
+      try {
+        await API.logout();
+      } catch (e) {
+        // 统一服务短暂不可用时仍清理本地登录态
+      }
       Http.clearToken();
       this.currentUser = null;
       this.userLoading = false;
@@ -297,11 +303,6 @@ const app = Vue.createApp({
         />
         <admin-contract-ledger-page
           v-else-if="currentPage === 'admin-contracts'"
-          :current-user="currentUser"
-          @open-settings="openSettings"
-        />
-        <admin-users-page
-          v-else-if="currentPage === 'admin-users'"
           :current-user="currentUser"
           @open-settings="openSettings"
         />
@@ -510,8 +511,6 @@ app.component('app-shell', {
 
           <div class="shell-nav-group">管理</div>
           <template v-if="isAdmin">
-            <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-users') }" role="button" tabindex="0"
-                 @click="go('#/admin-users')" @keydown.enter="go('#/admin-users')">用户管理</div>
             <div class="shell-nav-item" :class="{ 'is-active': navActive('admin-departments') }" role="button" tabindex="0"
                  @click="go('#/admin-departments')" @keydown.enter="go('#/admin-departments')">地域部门配置</div>
             <div class="shell-nav-item" :class="{ 'is-active': navActive('board-settings') }" role="button" tabindex="0"
@@ -921,7 +920,7 @@ app.component('login-page', {
   methods: {
     async handleLogin() {
       if (!this.form.username || !this.form.password) {
-        ElMessage.warning('请输入用户名/手机号和密码');
+        ElMessage.warning('请输入用户名和密码');
         return;
       }
       this.loading = true;
@@ -942,7 +941,7 @@ app.component('login-page', {
         <h2 style="text-align: center; margin-bottom: 24px;">项目档案归档管理系统</h2>
         <el-form :model="form" @submit.prevent="handleLogin" label-width="0">
           <el-form-item>
-            <el-input v-model="form.username" placeholder="用户名 / 手机号" prefix-icon="User" size="large" />
+            <el-input v-model="form.username" placeholder="用户名" prefix-icon="User" size="large" />
           </el-form-item>
           <el-form-item>
             <el-input v-model="form.password" placeholder="密码" type="password" prefix-icon="Lock" size="large" show-password @keyup.enter="handleLogin" />

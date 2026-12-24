@@ -12,5 +12,6 @@ router.post('/login', authController.login);
 // 需要认证的路由
 router.get('/userinfo', requireAuth, authController.userinfo);
 router.put('/change-password', requireAuth, authController.changePassword);
+router.post('/logout', requireAuth, authController.logout);
 
 module.exports = router;
