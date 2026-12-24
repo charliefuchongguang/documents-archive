@@ -64,6 +64,12 @@ module.exports = {
     financeUsers: String(process.env.UNIFIED_FINANCE_USERS || '')
       .split(',')
       .map((s) => s.trim())
+      .filter(Boolean),
+    // 部门负责人白名单（统一用户名，逗号分隔）：名单内用户登录后获得 dept_manager 角色（本部门项目可见 + 可修改项目主数据）
+    // 留空时：保留本地已有 dept_manager 角色，或按统一系统返回的角色名「部门负责人」识别
+    deptManagerUsers: String(process.env.UNIFIED_DEPT_MANAGER_USERS || '')
+      .split(',')
+      .map((s) => s.trim())
       .filter(Boolean)
   },
 

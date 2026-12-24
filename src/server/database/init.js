@@ -420,6 +420,9 @@ function initDatabase() {
     // 修改记录：2026-12-23 统一登录：会话表 + 业务部门与规则对齐
     migrateUnifiedAuthSchema(db);
 
+    // 项目主数据（部门负责人覆盖值 + 修改快照）
+    try { require('./projectMasterDao').ensureTables(db); } catch (e) { /* 忽略 */ }
+
     // 费用类别字典种子（财务流水）
     migrateFinanceSeed(db);
 
@@ -471,6 +474,7 @@ function migrateUserManagementData(db) {
     { code: 'user', name: '普通用户', description: '普通业务用户', isSystem: 1 },
     { code: 'finance', name: '财务', description: '项目看板全部只读 + 财务工作台流水录入', isSystem: 1 },
     { code: 'dept_head', name: '部门长', description: '仅本部门（按地域/分类规则推导）项目可见', isSystem: 1 },
+    { code: 'dept_manager', name: '部门负责人', description: '本部门项目可见，可修改本部门项目主数据', isSystem: 1 },
     { code: 'exec', name: '公司领导', description: '全公司项目只读', isSystem: 1 }
   ];
   const roleIds = {};

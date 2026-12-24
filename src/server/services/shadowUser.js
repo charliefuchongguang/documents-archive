@@ -118,20 +118,34 @@ function safePhone(phone, excludeUserId) {
 }
 
 /**
- * 解析本系统角色（扩展财务白名单）
- * - 统一管理员 → admin；外部用户 → null（拒绝登录）
+ * 解析本系统角色（扩展财务/部门负责人白名单）
+ * - 外部用户 → null（拒绝登录）；统一管理员 → admin
  * - 统一用户名在 UNIFIED_FINANCE_USERS 白名单中 → finance
- * - 未配置白名单时，保留本地已有 finance 角色（避免统一登录覆盖后财务人员失去财务工具箱权限）
+ * - 统一用户名在 UNIFIED_DEPT_MANAGER_USERS 白名单中（或统一角色名含「部门负责人」）→ dept_manager
+ * - 白名单未配置时，保留本地已有 finance / dept_manager 角色，避免统一登录覆盖后丢失权限
  * - 其余 → user
  */
 function resolveRoleCode(uniUser, roles, username, existing) {
   const base = mapLocalRole(uniUser, roles);
-  if (base !== 'user') return base;
+  if (base === null) return null;
+  if (base === 'admin') return 'admin';
+  const roleNames = Array.isArray(roles) ? roles : [];
+
+  // 财务角色
   const financeUsers = config.unifiedAuth.financeUsers || [];
   if (financeUsers.length) {
-    return financeUsers.includes(username) ? 'finance' : 'user';
+    if (financeUsers.includes(username)) return 'finance';
+  } else if (existing && existing.role === 'finance') {
+    return 'finance';
   }
-  if (existing && existing.role === 'finance') return 'finance';
+
+  // 部门负责人角色
+  const deptManagers = config.unifiedAuth.deptManagerUsers || [];
+  if (deptManagers.length) {
+    return deptManagers.includes(username) ? 'dept_manager' : 'user';
+  }
+  if (roleNames.includes('部门负责人')) return 'dept_manager';
+  if (existing && existing.role === 'dept_manager') return 'dept_manager';
   return 'user';
 }
 

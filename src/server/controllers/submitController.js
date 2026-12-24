@@ -6,6 +6,7 @@
  * - 管理员导出归档数据
  */
 const dao = require('../database/dao');
+const projectMasterDao = require('../database/projectMasterDao');
 const archiveDao = require('../database/archiveDao');
 const userMgmtDao = require('../database/userMgmtDao');
 const storagePaths = require('../utils/storagePaths');
@@ -438,7 +439,11 @@ function prepareArchiveContext(project, projectId, req) {
       : existingMerged.form_data)
     : {};
 
-  const finalFormData = { ...globalExtracted, ...existingFormData };
+  // 归档存储时：部门负责人修改过的主数据字段以覆盖值为准，后续提取数据不覆盖这些字段
+  const finalFormData = projectMasterDao.applyOverridesToFormData(
+    projectId,
+    { ...globalExtracted, ...existingFormData }
+  );
 
   let extraSegmentFormData = req?.body?.segmentFormData || [];
   if ((!extraSegmentFormData || extraSegmentFormData.length === 0) && existingMerged?.segment_form_data) {
@@ -556,12 +561,12 @@ async function performArchive(projectId, req) {
     const formDataArray = segments.map((seg, i) => {
       const segNo = i + 1;
       if (segmentFormData[i] && segmentFormData[i].formData) {
-        const segData = { ...segmentFormData[i].formData };
+        const segData = projectMasterDao.applyOverridesToFormData(projectId, { ...segmentFormData[i].formData });
         segData.projectNo = projectNo;
         return segData;
       }
       const segExtracted = segmentExtractedMap[segNo] || {};
-      const segData = { ...finalFormData, ...segExtracted };
+      const segData = projectMasterDao.applyOverridesToFormData(projectId, { ...finalFormData, ...segExtracted });
       segData.projectNo = projectNo;
       return segData;
     });

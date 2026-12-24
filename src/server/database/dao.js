@@ -1005,7 +1005,20 @@ function saveMergedData({ id, projectId, formData, conflicts, segmentFormData })
   const db = getDb();
   const existing = db.prepare('SELECT id FROM merged_data WHERE project_id = ?').get(projectId);
 
-  const formDataStr = typeof formData === 'object' ? JSON.stringify(formData) : formData;
+  // 部门负责人修改过的主数据字段以覆盖值为准：任何归档存储/表单保存都不得覆盖这些字段
+  let effectiveFormData = formData;
+  try {
+    const projectMasterDao = require('./projectMasterDao');
+    const overrides = projectMasterDao.getOverrides(projectId, db);
+    if (Object.keys(overrides).length && formData && typeof formData === 'object' && !Array.isArray(formData)) {
+      effectiveFormData = { ...formData };
+      for (const key of Object.keys(overrides)) effectiveFormData[key] = overrides[key];
+    }
+  } catch (e) {
+    console.warn('[主数据] 覆盖字段合并失败:', e.message);
+  }
+
+  const formDataStr = typeof effectiveFormData === 'object' ? JSON.stringify(effectiveFormData) : effectiveFormData;
   const conflictsStr = typeof conflicts === 'object' ? JSON.stringify(conflicts) : conflicts;
   const segmentFormDataStr = segmentFormData != null
     ? (typeof segmentFormData === 'object' ? JSON.stringify(segmentFormData) : segmentFormData)

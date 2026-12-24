@@ -355,7 +355,7 @@ function isUserAdmin(userId) {
 
 /**
  * 非部门限定角色（admin / finance / exec 及自定义角色）：列表/统计可见全部项目
- * 普通用户与部门长按部门规则可见本部门项目
+ * 普通用户、部门长、部门负责人按部门规则可见本部门项目
  * @param {string} userId
  * @returns {boolean}
  */
@@ -367,7 +367,7 @@ function isPrivilegedUser(userId) {
     WHERE u.id = ? AND u.status = 'active'
   `).get(userId);
   if (!row) return false;
-  return !['user', 'dept_head'].includes(row.code);
+  return !['user', 'dept_head', 'dept_manager'].includes(row.code);
 }
 
 module.exports = {

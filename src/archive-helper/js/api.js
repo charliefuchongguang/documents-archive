@@ -385,6 +385,15 @@ window.API = {
     return Http.get('/board/project/' + encodeURIComponent(id));
   },
 
+  /**
+   * 修改项目主数据（仅部门负责人 / 管理员；部门负责人仅限本部门项目）
+   * @param {string} id
+   * @param {Object} data 可编辑字段：clientUnit / projectManager / techManager / totalInvestment / contractAmount / entrustAmount / bidDocumentFee
+   */
+  async updateBoardProjectMaster(id, data) {
+    return Http.put('/board/project/' + encodeURIComponent(id) + '/master', data);
+  },
+
   async getBoardSettings() {
     return Http.get('/board/settings');
   },

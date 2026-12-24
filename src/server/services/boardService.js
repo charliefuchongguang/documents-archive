@@ -10,6 +10,8 @@ const userMgmtDao = require('../database/userMgmtDao');
 const departmentRules = require('../utils/departmentRules');
 const archiveTemplates = require('../config/archiveTemplates');
 const financeService = require('./financeService');
+const projectMasterDao = require('../database/projectMasterDao');
+const { buildMasterFields } = require('./projectMasterFields');
 
 const TENDER_NODE_DEFS = [
   { key: 'apply_no', label: '申请项目编号' },
@@ -492,9 +494,11 @@ function getDepartmentMaps() {
   };
 }
 
-function buildBaseItem(project, { files, flows, catMap, deptMap, mergedData, settings }) {
+function buildBaseItem(project, { files, flows, catMap, deptMap, mergedData, settings, overrides }) {
   const nodeInfo = computeNodes(project, files, flows, catMap, settings);
-  const formData = mergedData && mergedData.form_data ? mergedData.form_data : null;
+  const rawFormData = mergedData && mergedData.form_data ? mergedData.form_data : null;
+  const hasOverrides = overrides && typeof overrides === 'object' && Object.keys(overrides).length > 0;
+  const formData = hasOverrides ? { ...(rawFormData || {}), ...overrides } : rawFormData;
   const completeness = computeCompleteness(project, files, formData);
   const paymentTerms = readPaymentTerms(formData);
   const summary = financeService.summarizeFlows(flows || []);
@@ -579,6 +583,7 @@ function listBoard(scope, filters = {}) {
   const catMap = Object.fromEntries(financeService.getCategories().map((c) => [c.key, c]));
   const { map: deptMap } = getDepartmentMaps();
   const settings = getBoardSettings();
+  const overridesMap = projectMasterDao.getAllOverrides(db);
 
   // 一次读出全部流水按项目分组
   const allFlows = db.prepare('SELECT * FROM finance_flows ORDER BY occur_date DESC, created_at DESC').all();
@@ -619,7 +624,7 @@ function listBoard(scope, filters = {}) {
     const files = dao.getFilesByProject(p.id);
     const flows = flowsByProject[p.id] || [];
     const mergedData = dao.getMergedData(p.id) || null;
-    const item = buildBaseItem(p, { files, flows, catMap, deptMap, mergedData, settings });
+    const item = buildBaseItem(p, { files, flows, catMap, deptMap, mergedData, settings, overrides: overridesMap[p.id] || {} });
     if (filters.departmentId && item.departmentId !== filters.departmentId) continue;
     if (filters.company && item.companyCode !== filters.company) continue;
     items.push(item);
@@ -684,30 +689,21 @@ function getBoardDetail(projectId, scope) {
   const catMap = Object.fromEntries(financeService.getCategories().map((c) => [c.key, c]));
   const { map: deptMap } = getDepartmentMaps();
   const mergedData = dao.getMergedData(projectId) || null;
+  const overrides = projectMasterDao.getOverrides(projectId);
   const finance = financeService.getProjectFinance(projectId);
   const flows = finance.flows;
-  const item = buildBaseItem(project, { files, flows, catMap, deptMap, mergedData, settings: getBoardSettings() });
+  const item = buildBaseItem(project, { files, flows, catMap, deptMap, mergedData, settings: getBoardSettings(), overrides });
 
   const formData = mergedData && mergedData.form_data ? mergedData.form_data : {};
-  const formValueSafe = (key) => formValue(formData, key);
+  const master = buildMasterFields(item, formData, overrides);
+  const masterSnapshots = projectMasterDao.listSnapshots(projectId, { withMaster: true });
 
   return {
     project: item,
-    master: {
-      projectNo: item.projectNo,
-      projectName: item.name,
-      categoryName: item.categoryName,
-      companyName: item.companyLabel,
-      region: item.region,
-      departmentName: item.departmentName,
-      clientUnit: String(formValueSafe('clientUnit') || formValueSafe('tenderUnit') || ''),
-      projectManager: String(formValueSafe('projectManager') || ''),
-      techManager: String(formValueSafe('techManager') || ''),
-      totalInvestment: formValueSafe('totalInvestment'),
-      contractAmount: formValueSafe('contractAmount'),
-      entrustAmount: formValueSafe('entrustAmount'),
-      archiveStatus: item.archiveStatus
-    },
+    master,
+    masterSnapshots,
+    canEditMaster: !!scope.canEditMaster,
+    masterEditableFields: projectMasterDao.EDITABLE_FIELDS,
     nodes: item.nodes,
     completeness: item.completeness,
     paymentTerms: item.paymentTerms,

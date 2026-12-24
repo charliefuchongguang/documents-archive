@@ -3749,6 +3749,9 @@ a:hover {
 .ui-kv-row > span:first-child { color: var(--color-text-muted); flex-shrink: 0; }
 .ui-kv-row > span:last-child { text-align: right; min-width: 0; word-break: break-all; }
 .ui-divider { margin: 12px 0 0; padding-top: 10px; border-top: 1px dashed var(--color-border); }
+.master-snapshot-item { padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 6px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, background .15s; }
+.master-snapshot-item:hover { border-color: var(--color-primary, #2B7AF6); background: var(--color-surface-subtle, #f7f8fa); }
+.snapshot-changed-value { color: #9a5a00; font-weight: 600; }
 
 @media (max-width: 1100px) {
   .ui-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

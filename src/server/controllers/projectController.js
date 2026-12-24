@@ -3,6 +3,7 @@
  */
 const crypto = require('crypto');
 const dao = require('../database/dao');
+const projectMasterDao = require('../database/projectMasterDao');
 const userMgmtDao = require('../database/userMgmtDao');
 const { ALLOWED_REGIONS } = require('../utils/provinces');
 const {
@@ -578,7 +579,17 @@ function getMergedData(req, res) {
     if (!project) return;
 
     const data = dao.getMergedData(req.params.id);
-    res.json(data || { formData: {}, conflicts: {} });
+    // 部门负责人修改过的主数据字段覆盖归档提取值（回显与后续保存以覆盖值为准）
+    const overrides = projectMasterDao.getOverrides(req.params.id);
+    if (!data) {
+      res.json({ form_data: overrides, conflicts: {} });
+      return;
+    }
+    if (Object.keys(overrides).length) {
+      const base = data.form_data && typeof data.form_data === 'object' ? data.form_data : {};
+      data.form_data = { ...base, ...overrides };
+    }
+    res.json(data);
   } catch (error) {
     console.error('[合并数据] 查询失败:', error.message);
     res.status(500).json({ error: error.message });

@@ -99,7 +99,7 @@ const COST_FIELD_LABELS = {
   mileage: '里程km',
   roadLevel: '道路等级',
   projectOverview: '项目概况',
-  contractAmount: '合同金额（万元）',
+  contractAmount: '咨询费/代理费（万元）',
   contractName: '合同名称',
   clientUnit: '委托单位',
   entrustDate: '合同日期',
@@ -429,8 +429,8 @@ window.Utils = {
     { key: 'clientUnit', label: '委托单位', group: 'contract', type: 'text', required: false, costOnly: true, alsoConsult: true },
     { key: 'entrustDate', label: '委托时间', group: 'contract', type: 'partialDate', required: false },
     { key: 'entrustAmount', label: '委托金额(万元)', group: 'contract', type: 'number', required: false },
-    // 造价咨询项目专用：合同价款（万元）；咨询项目同样展示「合同金额」
-    { key: 'contractAmount', label: '合同金额（万元）', group: 'contract', type: 'number', required: false, costOnly: true, alsoConsult: true },
+    // 造价咨询项目专用：咨询费/代理费（万元）；咨询项目同样展示
+    { key: 'contractAmount', label: '咨询费/代理费（万元）', group: 'contract', type: 'number', required: false, costOnly: true, alsoConsult: true },
     // 项目侧回款条款（来自项目归档上传的合同提取；看板只读取这里，与合同台账独立）
     { key: 'feePayer', label: '向谁收费', group: 'contract', type: 'text', required: false },
     { key: 'feeRate', label: '费率/打折', group: 'contract', type: 'text', required: false },

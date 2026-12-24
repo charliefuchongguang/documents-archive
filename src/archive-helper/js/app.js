@@ -365,7 +365,8 @@ app.component('navbar-user-info', {
       if (!this.user) return '';
       const parts = [this.user.name || this.user.username];
       if (this.user.departmentName) parts.push(this.user.departmentName);
-      if (this.isAdmin && this.user.roleName) parts.push(this.user.roleName);
+      const rc = this.user.roleCode || this.user.role;
+      if (this.user.roleName && (this.isAdmin || rc === 'dept_manager' || rc === 'finance')) parts.push(this.user.roleName);
       return parts.join(' · ');
     }
   },
@@ -459,7 +460,8 @@ app.component('app-shell', {
       if (!this.user) return '';
       const parts = [];
       if (this.user.departmentName) parts.push(this.user.departmentName);
-      if (this.isAdmin && this.user.roleName) parts.push(this.user.roleName);
+      const rc = this.user.roleCode || this.user.role;
+      if (this.user.roleName && (this.isAdmin || rc === 'dept_manager' || rc === 'finance')) parts.push(this.user.roleName);
       return parts.join(' · ');
     },
     avatarText() {
@@ -6168,7 +6170,7 @@ app.component('admin-contract-ledger-page', {
             </template>
           </el-table-column>
           <el-table-column prop="natureRaw" label="合同性质" min-width="130" show-overflow-tooltip />
-          <el-table-column label="合同金额(万元)" width="130" align="right">
+          <el-table-column label="咨询费/代理费(万元)" width="150" align="right">
             <template #default="{ row }">{{ formatMoney(row.contractAmount) }}</template>
           </el-table-column>
           <el-table-column label="应贴花(元)" width="110" align="right">
@@ -6302,7 +6304,7 @@ app.component('admin-contract-ledger-page', {
           <el-form-item label="合同日期">
             <el-input v-model="form.contractDateRaw" placeholder="如 2022 / 2022-03 / 2022-03-10" />
           </el-form-item>
-          <el-form-item label="合同金额(万元)">
+          <el-form-item label="咨询费/代理费(万元)">
             <el-input v-model="form.contractAmount" type="number" placeholder="可空" />
           </el-form-item>
           <el-form-item label="总投资额(万元)">
@@ -7004,8 +7006,38 @@ app.component('project-board-detail-page', {
   data() {
     return {
       loading: false,
-      detail: null
+      detail: null,
+      masterEditVisible: false,
+      masterSaving: false,
+      masterEditForm: {
+        clientUnit: '',
+        projectManager: '',
+        techManager: '',
+        totalInvestment: '',
+        contractAmount: '',
+        entrustAmount: '',
+        bidDocumentFee: ''
+      },
+      snapshotVisible: false,
+      currentSnapshot: null,
+      masterFieldLabels: {
+        clientUnit: '业主/委托单位',
+        projectManager: '项目负责人',
+        techManager: '技术负责人',
+        totalInvestment: '总投资',
+        contractAmount: '咨询费/代理费',
+        entrustAmount: '委托金额',
+        bidDocumentFee: '标书款'
+      }
     };
+  },
+  computed: {
+    masterSubtitle() {
+      const m = this.detail && this.detail.master;
+      if (!m) return '';
+      if ((m.overriddenFields || []).length) return '部分字段由部门负责人维护';
+      return this.detail.canEditMaster ? '来自归档 · 部门负责人可修改' : '来自归档 · 只读';
+    }
   },
   async mounted() {
     await this.load();
@@ -7021,6 +7053,80 @@ app.component('project-board-detail-page', {
         ElMessage.error('加载项目详情失败: ' + error.message);
       }
       this.loading = false;
+    },
+    isMasterOverridden(key) {
+      const m = this.detail && this.detail.master;
+      return !!(m && Array.isArray(m.overriddenFields) && m.overriddenFields.includes(key));
+    },
+    masterAmount(value) {
+      if (value === null || value === undefined || value === '') return '—';
+      return String(value);
+    },
+    openMasterEdit() {
+      const m = (this.detail && this.detail.master) || {};
+      const toInput = (v) => (v === null || v === undefined ? '' : String(v));
+      this.masterEditForm = {
+        clientUnit: m.clientUnit || '',
+        projectManager: m.projectManager || '',
+        techManager: m.techManager || '',
+        totalInvestment: toInput(m.totalInvestment),
+        contractAmount: toInput(m.contractAmount),
+        entrustAmount: toInput(m.entrustAmount),
+        bidDocumentFee: toInput(m.bidDocumentFee)
+      };
+      this.masterEditVisible = true;
+    },
+    async saveMasterEdit() {
+      if (this.masterSaving) return;
+      this.masterSaving = true;
+      try {
+        await API.updateBoardProjectMaster(this.projectId, { ...this.masterEditForm });
+        ElMessage.success('项目主数据已保存');
+        this.masterEditVisible = false;
+        await this.load();
+      } catch (error) {
+        ElMessage.error(error.message || '保存项目主数据失败');
+      } finally {
+        this.masterSaving = false;
+      }
+    },
+    changedFieldLabels(keys) {
+      const list = Array.isArray(keys) ? keys : [];
+      if (!list.length) return '—';
+      return list.map((k) => this.masterFieldLabels[k] || k).join('、');
+    },
+    fmtSnapshotTime(value) {
+      if (!value) return '';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return String(value);
+      const p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    },
+    openSnapshot(snapshot) {
+      this.currentSnapshot = snapshot;
+      this.snapshotVisible = true;
+    },
+    snapshotRows(master) {
+      const m = master || {};
+      const amount = (v) => {
+        const text = this.masterAmount(v);
+        return text === '—' ? text : `${text} 万元`;
+      };
+      return [
+        { key: 'projectNo', label: '项目编号', value: m.projectNo || '—' },
+        { key: 'categoryName', label: '项目类别', value: m.categoryName || '—' },
+        { key: 'companyName', label: '所属公司', value: m.companyName || '—' },
+        { key: 'region', label: '地域', value: m.region || '—' },
+        { key: 'departmentName', label: '归属部门', value: m.departmentName || '—' },
+        { key: 'clientUnit', label: '业主 / 委托单位', value: m.clientUnit || '—' },
+        { key: 'projectManager', label: '项目负责人', value: m.projectManager || '—' },
+        { key: 'techManager', label: '技术负责人', value: m.techManager || '—' },
+        { key: 'totalInvestment', label: '总投资', value: amount(m.totalInvestment) },
+        { key: 'contractAmount', label: '咨询费/代理费', value: amount(m.contractAmount) },
+        { key: 'entrustAmount', label: '委托金额', value: amount(m.entrustAmount) },
+        { key: 'bidDocumentFee', label: '标书款', value: amount(m.bidDocumentFee) },
+        { key: 'archiveStatus', label: '归档状态', value: this.archiveStatusText(m.archiveStatus) }
+      ];
     },
     goBack() {
       navigateTo('/board');
@@ -7083,7 +7189,7 @@ app.component('project-board-detail-page', {
       </div>
 
       <div class="ui-content" v-loading="loading">
-        <div class="ui-hint" style="margin-bottom: 12px;">项目看板详情 · 全部只读（主数据改回归档；财务数据在财务工作台录入）</div>
+        <div class="ui-hint" style="margin-bottom: 12px;">项目看板详情 · 财务数据在财务工作台录入；项目主数据由部门负责人维护</div>
         <template v-if="detail && detail.project">
           <div class="ui-card" style="margin-bottom: 16px;">
             <div class="ui-card-head">进度节点 <span class="ui-card-sub">来自归档材料推导 · 只读</span></div>
@@ -7183,24 +7289,71 @@ app.component('project-board-detail-page', {
 
             <!-- 项目主数据 -->
             <div class="ui-card">
-              <div class="ui-card-head">项目主数据 <span class="ui-card-sub">来自归档 · 只读</span></div>
+              <div class="ui-card-head" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span>项目主数据</span>
+                <span class="ui-card-sub">{{ masterSubtitle }}</span>
+                <el-button v-if="detail.canEditMaster" size="small" type="primary" plain style="margin-left:auto;" @click="openMasterEdit">编辑</el-button>
+              </div>
               <div>
                 <div class="ui-kv-row"><span>项目编号</span><span class="ui-code">{{ detail.master.projectNo || '—' }}</span></div>
                 <div class="ui-kv-row"><span>项目类别</span><span>{{ detail.master.categoryName }}</span></div>
                 <div class="ui-kv-row"><span>所属公司</span><span>{{ detail.master.companyName || '—' }}</span></div>
                 <div class="ui-kv-row"><span>地域</span><span>{{ detail.master.region || '—' }}</span></div>
                 <div class="ui-kv-row"><span>归属部门</span><span>{{ detail.master.departmentName }}</span></div>
-                <div class="ui-kv-row"><span>业主 / 委托单位</span><span>{{ detail.master.clientUnit || '—' }}</span></div>
-                <div class="ui-kv-row"><span>项目负责人</span><span>{{ detail.master.projectManager || '—' }}</span></div>
-                <div class="ui-kv-row"><span>技术负责人</span><span>{{ detail.master.techManager || '—' }}</span></div>
-                <div class="ui-kv-row"><span>总投资</span><span>{{ detail.master.totalInvestment || '—' }} 万元</span></div>
-                <div class="ui-kv-row"><span>合同金额</span><span>{{ detail.master.contractAmount || '—' }} 万元</span></div>
-                <div class="ui-kv-row"><span>委托金额</span><span>{{ detail.master.entrustAmount || '—' }} 万元</span></div>
+                <div class="ui-kv-row">
+                  <span>业主 / 委托单位 <el-tag v-if="isMasterOverridden('clientUnit')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
+                  <span>{{ detail.master.clientUnit || '—' }}</span>
+                </div>
+                <div class="ui-kv-row">
+                  <span>项目负责人 <el-tag v-if="isMasterOverridden('projectManager')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
+                  <span>{{ detail.master.projectManager || '—' }}</span>
+                </div>
+                <div class="ui-kv-row">
+                  <span>技术负责人 <el-tag v-if="isMasterOverridden('techManager')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
+                  <span>{{ detail.master.techManager || '—' }}</span>
+                </div>
+                <div class="ui-kv-row">
+                  <span>总投资 <el-tag v-if="isMasterOverridden('totalInvestment')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
+                  <span>{{ masterAmount(detail.master.totalInvestment) }} 万元</span>
+                </div>
+                <div class="ui-kv-row">
+                  <span>咨询费/代理费 <el-tag v-if="isMasterOverridden('contractAmount')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
+                  <span>{{ masterAmount(detail.master.contractAmount) }} 万元</span>
+                </div>
+                <div class="ui-kv-row">
+                  <span>委托金额 <el-tag v-if="isMasterOverridden('entrustAmount')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
+                  <span>{{ masterAmount(detail.master.entrustAmount) }} 万元</span>
+                </div>
+                <div class="ui-kv-row">
+                  <span>标书款 <el-tag v-if="isMasterOverridden('bidDocumentFee')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
+                  <span>{{ masterAmount(detail.master.bidDocumentFee) }} 万元</span>
+                </div>
                 <div class="ui-kv-row"><span>归档状态</span><span>{{ archiveStatusText(detail.master.archiveStatus) }}</span></div>
               </div>
               <div class="ui-divider ui-hint">
-                部门由「地域/分类→部门」规则自动映射；改数据请回到归档项目或财务工作台。
+                <template v-if="detail.canEditMaster">可修改字段保存后以部门负责人录入为准，后续归档存储/提取不会覆盖已修改字段。</template>
+                <template v-else>部门由「地域/分类→部门」规则自动映射；项目主数据由部门负责人维护。</template>
               </div>
+            </div>
+
+            <!-- 项目主数据修改记录 -->
+            <div class="ui-card">
+              <div class="ui-card-head">修改记录 <span class="ui-card-sub">每次修改保存快照 · 点击查看</span></div>
+              <div v-if="detail.masterSnapshots && detail.masterSnapshots.length">
+                <div
+                  v-for="s in detail.masterSnapshots"
+                  :key="s.id"
+                  class="master-snapshot-item"
+                  @click="openSnapshot(s)"
+                >
+                  <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+                    <span class="ui-code">v{{ s.version }}</span>
+                    <span class="ui-small ui-muted">{{ fmtSnapshotTime(s.createdAt) }}</span>
+                  </div>
+                  <div class="ui-small" style="margin-top:3px;">{{ s.changedByName || '—' }} · 修改：{{ changedFieldLabels(s.changedFields) }}</div>
+                </div>
+              </div>
+              <div v-else class="ui-hint">暂无修改记录</div>
             </div>
           </div>
         </template>
@@ -7209,6 +7362,60 @@ app.component('project-board-detail-page', {
           <div style="margin-top: 12px;"><el-button @click="goBack">返回项目看板</el-button></div>
         </div>
       </div>
+
+      <!-- 编辑项目主数据（部门负责人 / 管理员） -->
+      <el-dialog v-model="masterEditVisible" title="编辑项目主数据" width="560px" :close-on-click-modal="false">
+        <div class="ui-hint" style="margin-bottom: 14px; line-height: 1.8;">
+          本次修改的字段保存后以部门负责人录入为准；后续归档存储/提取涉及这些字段时不会覆盖已修改字段（未修改字段仍由归档提取更新）。每次保存都会生成一条版本快照。
+        </div>
+        <el-form label-width="170px" style="padding-right: 12px;">
+          <el-form-item label="业主 / 委托单位">
+            <el-input v-model="masterEditForm.clientUnit" placeholder="业主 / 委托单位名称" />
+          </el-form-item>
+          <el-form-item label="项目负责人">
+            <el-input v-model="masterEditForm.projectManager" placeholder="多人可用顿号分隔" />
+          </el-form-item>
+          <el-form-item label="技术负责人">
+            <el-input v-model="masterEditForm.techManager" placeholder="多人可用顿号分隔" />
+          </el-form-item>
+          <el-form-item label="总投资（万元）">
+            <el-input v-model="masterEditForm.totalInvestment" type="number" step="any" placeholder="可空" />
+          </el-form-item>
+          <el-form-item label="咨询费/代理费（万元）">
+            <el-input v-model="masterEditForm.contractAmount" type="number" step="any" placeholder="可空" />
+          </el-form-item>
+          <el-form-item label="委托金额（万元）">
+            <el-input v-model="masterEditForm.entrustAmount" type="number" step="any" placeholder="可空" />
+          </el-form-item>
+          <el-form-item label="标书款（万元）">
+            <el-input v-model="masterEditForm.bidDocumentFee" type="number" step="any" placeholder="可空" />
+          </el-form-item>
+        </el-form>
+        <template #footer>
+          <el-button @click="masterEditVisible = false">取消</el-button>
+          <el-button type="primary" :loading="masterSaving" @click="saveMasterEdit">保存</el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 主数据修改快照 -->
+      <el-dialog v-model="snapshotVisible" :title="currentSnapshot ? ('项目主数据快照 · v' + currentSnapshot.version) : '项目主数据快照'" width="600px">
+        <template v-if="currentSnapshot">
+          <div class="ui-hint" style="margin-bottom: 12px;">
+            {{ fmtSnapshotTime(currentSnapshot.createdAt) }} · {{ currentSnapshot.changedByName || '—' }} · 修改字段：{{ changedFieldLabels(currentSnapshot.changedFields) }}
+          </div>
+          <el-table :data="snapshotRows(currentSnapshot.master)" size="small" border>
+            <el-table-column prop="label" label="字段" width="150" />
+            <el-table-column label="快照值">
+              <template #default="{ row }">
+                <span :class="{ 'snapshot-changed-value': (currentSnapshot.changedFields || []).includes(row.key) }">{{ row.value }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
+        <template #footer>
+          <el-button @click="snapshotVisible = false">关闭</el-button>
+        </template>
+      </el-dialog>
     </div>
   `
 });
