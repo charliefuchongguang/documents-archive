@@ -19,8 +19,9 @@ const NUMBER_KEYS = ['totalInvestment', 'contractAmount', 'entrustAmount', 'bidD
  * @param {object} item 基础项目项（projectNo/name/categoryName/companyLabel/region/departmentName/archiveStatus）
  * @param {object} formData 归档合并表单数据
  * @param {object} overrides 部门负责人覆盖字段
+ * @param {{ segments?: Array, totals?: Object, legacyGlobalFees?: Object|null }} [segmentInfo] 分标段信息（金额单位为元）
  */
-function buildMasterFields(item, formData, overrides) {
+function buildMasterFields(item, formData, overrides, segmentInfo) {
   const ov = overrides && typeof overrides === 'object' ? overrides : {};
   const has = (key) => Object.prototype.hasOwnProperty.call(ov, key);
   const effective = (key) => (has(key) ? ov[key] : formValue(formData, key));
@@ -44,6 +45,13 @@ function buildMasterFields(item, formData, overrides) {
     archiveStatus: item.archiveStatus || ''
   };
   master.overriddenFields = Object.keys(ov).filter((k) => EDITABLE_KEY_SET.has(k));
+
+  const info = segmentInfo && typeof segmentInfo === 'object' ? segmentInfo : {};
+  master.segments = Array.isArray(info.segments) ? info.segments : [];
+  master.totals = info.totals && typeof info.totals === 'object'
+    ? info.totals
+    : { winAmount: null, bidDocumentFee: null, contractAmount: null };
+  master.legacyGlobalFees = info.legacyGlobalFees || null;
   return master;
 }
 

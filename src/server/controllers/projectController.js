@@ -21,6 +21,34 @@ const { respondIfProjectLocked, STATUS } = require('../utils/projectStatus');
 const archiveStorage = require('../services/archiveStorage');
 const archiveTemplates = require('../config/archiveTemplates');
 const archiveDao = require('../database/archiveDao');
+const projectShortName = require('../services/projectShortName');
+
+/**
+ * 解析创建项目时的简称：全称 <=22 字时与全称共用；>22 字时使用传入简称，未传则规则兜底
+ * @param {string} name
+ * @param {*} rawShortName
+ * @returns {{ ok: boolean, shortName?: string, error?: string }}
+ */
+function resolveCreateShortName(name, rawShortName) {
+  const full = projectShortName.normalizeProjectName(name);
+  if (projectShortName.charLen(full) <= projectShortName.MAX_SHORT_NAME_LEN) {
+    return { ok: true, shortName: full };
+  }
+  const provided = projectShortName.normalizeShortName(rawShortName);
+  if (provided) {
+    if (projectShortName.charLen(provided) > projectShortName.MAX_SHORT_NAME_LEN) {
+      return { ok: false, error: `项目简称不能超过 ${projectShortName.MAX_SHORT_NAME_LEN} 个字` };
+    }
+    return { ok: true, shortName: provided };
+  }
+  return { ok: true, shortName: projectShortName.generateRuleShortName(full) };
+}
+
+function conflictMessage(conflict) {
+  const existingName = (conflict.existing && (conflict.existing.name || conflict.existing.short_name)) || '';
+  const label = conflict.field === 'name' ? '项目全称' : '项目简称';
+  return `${label}已存在（与现有项目「${existingName}」重复）`;
+}
 
 /**
  * 加载项目并校验访问权限，失败时已写响应
@@ -269,7 +297,7 @@ function listProjectCategories(req, res) {
  */
 function createProject(req, res) {
   try {
-    const name = String(req.body.name || '').trim();
+    const name = projectShortName.normalizeProjectName(req.body.name);
     const region = String(req.body.region || '').trim();
     const procurementType = String(req.body.procurementType || req.body.procurement_type || 'G').trim().toUpperCase();
     const requestedProjectNo = String(
@@ -281,6 +309,19 @@ function createProject(req, res) {
     const { categoryId, categoryCode } = req.body;
 
     if (!name) return res.status(400).json({ error: '项目名称不能为空' });
+    const rawShortName = req.body.shortName !== undefined ? req.body.shortName : req.body.short_name;
+    const shortResolved = resolveCreateShortName(name, rawShortName);
+    if (!shortResolved.ok) {
+      return res.status(400).json({ error: shortResolved.error, field: 'shortName' });
+    }
+    const shortName = shortResolved.shortName;
+
+    // 全局名称防重：全称/简称与任何现存项目的全称或非空简称交叉互查
+    const createConflict = dao.findProjectNameConflict({ name, shortName });
+    if (createConflict) {
+      return res.status(409).json({ error: conflictMessage(createConflict), field: createConflict.field });
+    }
+
     if (region && !ALLOWED_REGIONS.has(region)) {
       return res.status(400).json({ error: '所属地域无效' });
     }
@@ -344,22 +385,66 @@ function createProject(req, res) {
         region
       });
     } catch (e) { derivedDepartmentId = null; }
-    const project = dao.createProject({
-      id,
-      name,
-      createdBy: userId,
-      createdByName: req.user?.name || user?.name || '未知用户',
-      departmentId: derivedDepartmentId || user?.departmentId || null,
-      categoryId: resolved.category.id,
-      procurementType,
-      region,
-      projectNo,
-      isLegacy
-    });
+    let project;
+    try {
+      project = dao.getDb().transaction(() => {
+        const conflict = dao.findProjectNameConflict({ name, shortName });
+        if (conflict) {
+          const err = new Error(conflictMessage(conflict));
+          err.httpStatus = 409;
+          err.field = conflict.field;
+          throw err;
+        }
+        return dao.createProject({
+          id,
+          name,
+          shortName,
+          createdBy: userId,
+          createdByName: req.user?.name || user?.name || '未知用户',
+          departmentId: derivedDepartmentId || user?.departmentId || null,
+          categoryId: resolved.category.id,
+          procurementType,
+          region,
+          projectNo,
+          isLegacy
+        });
+      })();
+    } catch (innerError) {
+      if (innerError.httpStatus === 409) {
+        return res.status(409).json({ error: innerError.message, field: innerError.field });
+      }
+      if (/UNIQUE|unique/i.test(String(innerError.message))) {
+        const field = /short_name/i.test(String(innerError.message)) ? 'shortName' : 'name';
+        return res.status(409).json({
+          error: field === 'name' ? '项目全称已存在' : '项目简称已存在',
+          field
+        });
+      }
+      throw innerError;
+    }
     res.status(201).json(project);
   } catch (error) {
     console.error('[创建项目] 失败:', error.message);
     res.status(500).json({ error: error.message });
+  }
+}
+
+/**
+ * 推荐项目简称（不写库；AI 优先，规则兜底）
+ * POST /api/projects/suggest-short-name
+ * Body: { name }
+ */
+async function suggestShortName(req, res) {
+  try {
+    const name = projectShortName.normalizeProjectName(req.body?.name);
+    if (!name) return res.status(400).json({ error: '请输入项目名称' });
+    const result = await projectShortName.suggestShortName(name, {
+      isTaken: (candidate) => !!dao.findProjectNameConflict({ name: candidate, shortName: candidate })
+    });
+    res.json(result);
+  } catch (error) {
+    console.error('[推荐项目简称] 失败:', error.message);
+    res.status(500).json({ error: error.message || '生成项目简称失败' });
   }
 }
 
@@ -418,15 +503,73 @@ function updateProject(req, res) {
     delete payload.procurement_type;
     delete payload.procurementType;
 
+    const rawShort = payload.short_name !== undefined ? payload.short_name : payload.shortName;
+    const hasShortInput = rawShort !== undefined;
+    delete payload.shortName;
+
+    const oldName = projectShortName.normalizeProjectName(project.name);
+    const oldShort = projectShortName.normalizeShortName(project.short_name);
+    let newName = oldName;
+    let nameProvided = false;
     if (payload.name !== undefined) {
-      const newName = String(payload.name || '').trim();
+      newName = projectShortName.normalizeProjectName(payload.name);
       if (!newName) return res.status(400).json({ error: '项目名称不能为空' });
       payload.name = newName;
-      if (newName !== project.name) {
-        const dup = dao.findProjectByNameInCategory(newName, project.category_id, project.id);
-        if (dup) {
-          return res.status(409).json({ error: '同分类下已存在同名项目，请修改项目名称' });
+      nameProvided = true;
+    }
+    const nameChanged = nameProvided && newName !== oldName;
+
+    let finalShort;
+    if (nameProvided || hasShortInput) {
+      const nameLen = projectShortName.charLen(newName);
+      if (hasShortInput) {
+        const providedShort = projectShortName.normalizeShortName(rawShort);
+        if (nameLen <= projectShortName.MAX_SHORT_NAME_LEN) {
+          // 全称不超过 22 字：全称与简称共用
+          finalShort = newName;
+        } else if (providedShort) {
+          if (projectShortName.charLen(providedShort) > projectShortName.MAX_SHORT_NAME_LEN) {
+            return res.status(400).json({
+              error: `项目简称不能超过 ${projectShortName.MAX_SHORT_NAME_LEN} 个字`,
+              field: 'shortName'
+            });
+          }
+          finalShort = providedShort;
+        } else if (nameChanged) {
+          // 显式传空简称但全称已变更：与未传一致，自定义旧简称保留，否则规则兜底
+          const customOldShort = !!oldShort && oldShort !== oldName;
+          finalShort = customOldShort ? oldShort : projectShortName.generateRuleShortName(newName);
+        } else {
+          return res.status(400).json({ error: '请输入项目简称', field: 'shortName' });
         }
+      } else if (nameProvided) {
+        if (nameLen <= projectShortName.MAX_SHORT_NAME_LEN) {
+          finalShort = newName;
+        } else if (nameChanged) {
+          const customOldShort = !!oldShort && oldShort !== oldName;
+          finalShort = customOldShort ? oldShort : projectShortName.generateRuleShortName(newName);
+        }
+      }
+    }
+
+    if (finalShort !== undefined) {
+      payload.short_name = finalShort;
+    }
+    const shortChanged = finalShort !== undefined && finalShort !== oldShort;
+    if (nameChanged || shortChanged) {
+      const checkShort = finalShort !== undefined ? finalShort : oldShort;
+      const conflict = dao.findProjectNameConflict({
+        name: newName,
+        shortName: checkShort,
+        excludeId: project.id,
+        checkName: nameChanged,
+        checkShortName: shortChanged
+      });
+      if (conflict) {
+        return res.status(409).json({
+          error: conflictMessage(conflict),
+          field: conflict.field
+        });
       }
     }
 
@@ -440,7 +583,11 @@ function updateProject(req, res) {
   } catch (error) {
     console.error('[更新项目] 失败:', error.message);
     if (error && /UNIQUE|unique/i.test(String(error.message))) {
-      return res.status(409).json({ error: '同分类下已存在同名项目，请修改项目名称' });
+      const field = /short_name/i.test(String(error.message)) ? 'shortName' : 'name';
+      return res.status(409).json({
+        error: field === 'name' ? '项目全称已存在' : '项目简称已存在',
+        field
+      });
     }
     res.status(500).json({ error: error.message });
   }
@@ -920,6 +1067,7 @@ module.exports = {
   updateArchiveTemplate,
   listProjectCategories,
   createProject,
+  suggestShortName,
   getProject,
   updateProject,
   updateProjectNo,

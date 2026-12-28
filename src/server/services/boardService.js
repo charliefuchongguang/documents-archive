@@ -6,6 +6,7 @@
  * - 回款条款取自项目归档合同提取字段（项目侧为准，与合同台账独立）
  */
 const dao = require('../database/dao');
+const projectMasterSegments = require('./projectMasterSegments');
 const userMgmtDao = require('../database/userMgmtDao');
 const departmentRules = require('../utils/departmentRules');
 const archiveTemplates = require('../config/archiveTemplates');
@@ -523,6 +524,7 @@ function buildBaseItem(project, { files, flows, catMap, deptMap, mergedData, set
     id: project.id,
     projectNo: project.project_no || '',
     name: project.name || '',
+    shortName: project.short_name || '',
     categoryCode,
     categoryName: project.category_name || categoryCode,
     isLegacy: Number(project.is_legacy || 0) === 1,
@@ -695,8 +697,19 @@ function getBoardDetail(projectId, scope) {
   const item = buildBaseItem(project, { files, flows, catMap, deptMap, mergedData, settings: getBoardSettings(), overrides });
 
   const formData = mergedData && mergedData.form_data ? mergedData.form_data : {};
-  const master = buildMasterFields(item, formData, overrides);
+  const segmentInfo = projectMasterSegments.buildMasterSegments(project, {
+    mergedData,
+    files,
+    formData,
+    globalOverrides: overrides
+  });
+  const master = buildMasterFields(item, formData, overrides, segmentInfo);
   const masterSnapshots = projectMasterDao.listSnapshots(projectId, { withMaster: true });
+  for (const snapshot of masterSnapshots) {
+    if (snapshot && snapshot.master) {
+      snapshot.master.segments = Array.isArray(snapshot.master.segments) ? snapshot.master.segments : [];
+    }
+  }
 
   return {
     project: item,

@@ -7,6 +7,7 @@
 const dao = require('../database/dao');
 const userMgmtDao = require('../database/userMgmtDao');
 const projectMasterDao = require('../database/projectMasterDao');
+const projectMasterSegments = require('./projectMasterSegments');
 const { formValue, buildMasterFields } = require('./projectMasterFields');
 
 const EDITABLE_FIELDS = projectMasterDao.EDITABLE_FIELDS;
@@ -44,15 +45,28 @@ function normalizeValue(field, raw) {
 }
 
 function sameValue(a, b) {
-  if (a === null || a === undefined || a === '') {
-    return b === null || b === undefined || b === '';
-  }
+  const emptyA = a === null || a === undefined || a === '';
+  const emptyB = b === null || b === undefined || b === '';
+  if (emptyA || emptyB) return emptyA && emptyB;
   if (typeof a === 'number' || typeof b === 'number') {
     const na = Number(a);
     const nb = Number(b);
     if (Number.isFinite(na) && Number.isFinite(nb)) return na === nb;
   }
   return String(a).trim() === String(b).trim();
+}
+
+/** 规范化分标段提交值：文本去首尾空格；金额入参为元，转万元存储；空值→null */
+function normalizeSegmentValue(field, raw) {
+  if (field.type === 'number') {
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw === 'string' && raw.trim() === '') return null;
+    const n = typeof raw === 'number' ? raw : Number(String(raw).trim().replace(/,/g, ''));
+    if (!Number.isFinite(n)) throw httpError(400, `「${field.label}」必须是数字`);
+    if (n < 0) throw httpError(400, `「${field.label}」不能为负数`);
+    return projectMasterSegments.yuanToWan(n);
+  }
+  return raw === null || raw === undefined ? '' : String(raw).trim();
 }
 
 /** 当前生效值（用于判断字段是否真的被修改） */
@@ -91,10 +105,13 @@ function updateMaster(projectId, payload, user) {
   }
 
   const oldOverrides = projectMasterDao.getOverrides(projectId, db);
+  const oldSegmentOverrides = projectMasterDao.getSegmentOverrides(projectId, db);
   const merged = dao.getMergedData(projectId);
   const formData = parseFormData(merged);
+  const segInfo = projectMasterSegments.collectBaseSegments(project, { mergedData: merged });
 
   const newOverrides = { ...oldOverrides };
+  const newSegmentOverrides = JSON.parse(JSON.stringify(oldSegmentOverrides || {}));
   const changedFields = [];
   for (const field of EDITABLE_FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(payload, field.key)) continue;
@@ -106,18 +123,77 @@ function updateMaster(projectId, payload, user) {
     }
   }
 
+  // 分标段字段（中标单位 / 标书款 / 咨询费/代理费），金额入参为元
+  if (payload.segments !== undefined) {
+    if (!Array.isArray(payload.segments)) throw httpError(400, '标段信息格式错误');
+    const baseByNo = new Map(segInfo.segments.map((s) => [s.segmentNo, s.base]));
+    const segNameByNo = new Map(segInfo.segments.map((s) => [s.segmentNo, s.segmentName]));
+    for (const row of payload.segments) {
+      if (!row || typeof row !== 'object') continue;
+      const segNo = Number(row.segmentNo);
+      if (!Number.isInteger(segNo) || !baseByNo.has(segNo)) {
+        throw httpError(400, `无效的标段序号：${row.segmentNo}`);
+      }
+      const base = baseByNo.get(segNo) || {};
+      const key = String(segNo);
+      const segOv = { ...(newSegmentOverrides[key] || {}) };
+      for (const field of projectMasterDao.SEGMENT_EDITABLE_FIELDS) {
+        if (!Object.prototype.hasOwnProperty.call(row, field.key)) continue;
+        let submitted;
+        try {
+          submitted = normalizeSegmentValue(field, row[field.key]);
+        } catch (e) {
+          const segLabel = segNameByNo.get(segNo) || `标段${segNo}`;
+          throw httpError(e.status || 400, `${segLabel}：${e.message}`);
+        }
+        const hasOv = Object.prototype.hasOwnProperty.call(segOv, field.key);
+        let rawBefore = hasOv ? segOv[field.key] : base[field.key];
+        // 单标段：原项目级全局费用作为兼容兜底（与展示口径一致）
+        if (!hasOv && !segInfo.multi
+          && (field.key === 'bidDocumentFee' || field.key === 'contractAmount')
+          && Object.prototype.hasOwnProperty.call(oldOverrides, field.key)) {
+          rawBefore = oldOverrides[field.key];
+        }
+        let before;
+        if (field.type === 'number') {
+          before = rawBefore === null || rawBefore === undefined || rawBefore === '' ? null : Number(rawBefore);
+          if (!Number.isFinite(before)) before = null;
+        } else {
+          before = rawBefore === null || rawBefore === undefined ? '' : String(rawBefore).trim();
+        }
+        if (!sameValue(submitted, before)) {
+          segOv[field.key] = submitted;
+          changedFields.push(`segments.${segNo}.${field.key}`);
+          // 单标段：标书款/咨询费同步镜像到全局覆盖值，保证既有回款/应收逻辑兼容
+          if (!segInfo.multi && (field.key === 'bidDocumentFee' || field.key === 'contractAmount')) {
+            newOverrides[field.key] = submitted;
+          }
+        }
+      }
+      if (Object.keys(segOv).length) newSegmentOverrides[key] = segOv;
+    }
+  }
+
   if (!changedFields.length) {
     throw httpError(400, '未修改任何主数据字段');
   }
 
   const run = db.transaction(() => {
-    projectMasterDao.saveOverrides(projectId, newOverrides, user, db);
+    projectMasterDao.saveOverrides(projectId, newOverrides, newSegmentOverrides, user, db);
 
-    // 已存在 merged_data 时，同步把覆盖值写入 form_data（非覆盖字段保持归档值）
+    // 已存在 merged_data 时，同步把覆盖值写入 form_data / segment_form_data（非覆盖字段保持归档值）
     if (merged) {
       const nextFormData = { ...formData };
       for (const key of Object.keys(newOverrides)) nextFormData[key] = newOverrides[key];
-      const segmentFormData = Array.isArray(merged.segment_form_data) ? merged.segment_form_data : null;
+      if (!segInfo.multi) {
+        const seg1Ov = newSegmentOverrides['1'];
+        if (seg1Ov && typeof seg1Ov === 'object') {
+          for (const key of Object.keys(seg1Ov)) nextFormData[key] = seg1Ov[key];
+        }
+      }
+      const segmentFormData = Array.isArray(merged.segment_form_data)
+        ? projectMasterSegments.applySegmentOverridesToSegmentFormData(newSegmentOverrides, merged.segment_form_data)
+        : merged.segment_form_data;
       dao.saveMergedData({
         projectId,
         formData: nextFormData,
@@ -145,6 +221,7 @@ function updateMaster(projectId, payload, user) {
   const snapshot = projectMasterDao.createSnapshot(projectId, {
     master: masterSnapshot,
     overrides: newOverrides,
+    segmentOverrides: newSegmentOverrides,
     changedFields,
     user
   }, db);
@@ -153,6 +230,7 @@ function updateMaster(projectId, payload, user) {
   return {
     master: masterSnapshot,
     overrides: newOverrides,
+    segmentOverrides: newSegmentOverrides,
     overriddenFields: Object.keys(newOverrides),
     changedFields,
     version: snapshot.version,

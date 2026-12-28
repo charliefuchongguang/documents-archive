@@ -82,6 +82,7 @@ function resolveProjectCategory(categoryId, categoryCode) {
 function createProject({
   id,
   name,
+  shortName = '',
   createdBy,
   createdByName,
   departmentId = null,
@@ -96,13 +97,14 @@ function createProject({
   const type = ['F', 'G', 'H'].includes(procurementType) ? procurementType : 'G';
   const stmt = db.prepare(`
     INSERT INTO projects (
-      id, name, status, created_by, created_by_name, updated_by, updated_by_name,
+      id, name, short_name, status, created_by, created_by_name, updated_by, updated_by_name,
       department_id, category_id, procurement_type, region, project_no, is_legacy
-    ) VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     id,
     name,
+    shortName || '',
     createdBy,
     createdByName,
     createdBy,
@@ -115,6 +117,58 @@ function createProject({
     isLegacy ? 1 : 0
   );
   return getProjectWithDepartment(id);
+}
+
+/**
+ * 全局名称冲突检查：新全称/简称不能与任何现存项目的全称或非空简称重复（交叉互查）
+ * @param {{ name?: string, shortName?: string, excludeId?: string }} params
+ * @returns {{ field: 'name'|'shortName', existing: Object }|null}
+ */
+function findProjectNameConflict({
+  name = '',
+  shortName = '',
+  excludeId = '',
+  checkName = true,
+  checkShortName = true
+} = {}) {
+  const db = getDb();
+  const normalizedName = String(name == null ? '' : name).trim();
+  const normalizedShort = String(shortName == null ? '' : shortName).trim();
+  const candidates = [];
+  if (checkName && normalizedName) candidates.push(normalizedName);
+  if (checkShortName && normalizedShort && normalizedShort !== normalizedName) candidates.push(normalizedShort);
+  if (!candidates.length) return null;
+
+  const excl = excludeId || '';
+  const sentinel = '\u0000__NO_MATCH__';
+  const p1 = candidates[0] || sentinel;
+  const p2 = candidates[1] || candidates[0] || sentinel;
+  const rows = db.prepare(`
+    SELECT id, name, short_name, status
+    FROM projects
+    WHERE id != ?
+      AND (
+        TRIM(name) IN (?, ?)
+        OR (TRIM(COALESCE(short_name, '')) <> '' AND TRIM(short_name) IN (?, ?))
+      )
+  `).all(excl, p1, p2, p1, p2);
+
+  if (!rows.length) return null;
+  const matchValue = (row, value) => {
+    if (!value) return false;
+    if (String(row.name || '').trim() === value) return true;
+    const sn = String(row.short_name || '').trim();
+    return !!sn && sn === value;
+  };
+  if (checkName && normalizedName) {
+    const existing = rows.find((row) => matchValue(row, normalizedName));
+    if (existing) return { field: 'name', existing };
+  }
+  if (checkShortName && normalizedShort) {
+    const existing = rows.find((row) => matchValue(row, normalizedShort));
+    if (existing) return { field: 'shortName', existing };
+  }
+  return null;
 }
 
 /**
@@ -434,11 +488,11 @@ function getProjects({
   if (search) {
     let fields;
     if (fieldKey === 'name_overview') {
-      fields = ['p.name', 'p.project_no', 'psi.project_overview'];
+      fields = ['p.name', 'p.short_name', 'p.project_no', 'psi.project_overview'];
     } else if (SEARCH_FIELD_COLUMNS[fieldKey]) {
       fields = [SEARCH_FIELD_COLUMNS[fieldKey]];
     } else {
-      fields = ['p.name', 'p.project_no', 'psi.project_overview'];
+      fields = ['p.name', 'p.short_name', 'p.project_no', 'psi.project_overview'];
     }
     const searchCondition = buildSearchCondition(search, fields);
     if (searchCondition) {
@@ -685,7 +739,7 @@ function updateProject(id, data) {
   const values = [];
 
   const allowedFields = [
-    'name', 'status', 'synced_at', 'updated_by', 'updated_by_name',
+    'name', 'short_name', 'status', 'synced_at', 'updated_by', 'updated_by_name',
     'department_id', 'created_by', 'created_by_name',
     'review_comment', 'reviewed_by', 'reviewed_by_name', 'reviewed_at',
     'paper_reviewed_by', 'paper_reviewed_by_name', 'paper_reviewed_at', 'paper_review_comment',
@@ -702,7 +756,7 @@ function updateProject(id, data) {
 
   if (fields.length === 0) return getProject(id);
 
-  const nameChanging = fields.some((f) => f.startsWith('name ='));
+  const nameChanging = fields.some((f) => f.startsWith('name =') || f.startsWith('short_name ='));
 
   fields.push("updated_at = datetime('now')");
   values.push(id);
@@ -1020,8 +1074,20 @@ function saveMergedData({ id, projectId, formData, conflicts, segmentFormData })
 
   const formDataStr = typeof effectiveFormData === 'object' ? JSON.stringify(effectiveFormData) : effectiveFormData;
   const conflictsStr = typeof conflicts === 'object' ? JSON.stringify(conflicts) : conflicts;
-  const segmentFormDataStr = segmentFormData != null
-    ? (typeof segmentFormData === 'object' ? JSON.stringify(segmentFormData) : segmentFormData)
+  let effectiveSegmentFormData = segmentFormData;
+  if (effectiveSegmentFormData != null) {
+    try {
+      const projectMasterDao = require('./projectMasterDao');
+      const segOverrides = projectMasterDao.getSegmentOverrides(projectId, db);
+      if (Object.keys(segOverrides).length) {
+        effectiveSegmentFormData = projectMasterDao.applySegmentOverridesToSegmentFormData(segOverrides, effectiveSegmentFormData);
+      }
+    } catch (e) {
+      console.warn('[主数据] 标段覆盖字段合并失败:', e.message);
+    }
+  }
+  const segmentFormDataStr = effectiveSegmentFormData != null
+    ? (typeof effectiveSegmentFormData === 'object' ? JSON.stringify(effectiveSegmentFormData) : effectiveSegmentFormData)
     : null;
 
   if (existing) {
@@ -1223,6 +1289,7 @@ module.exports = {
   getProjectCategoryCounts,
   updateProject, deleteProject,
   findProjectByNameInCategory,
+  findProjectNameConflict,
   findProjectByProjectNo,
   isProjectOwner, canAccessProject, touchProjectUpdater, reassignProjectOwnership,
   createFile, getFile, getFilesByProject, getFilesByProjectAndSegment, getFilesForProjects, countFilesFromSegment, applySegmentRemoval, getFilesByIds,

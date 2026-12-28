@@ -12,6 +12,7 @@ const userMgmtDao = require('../database/userMgmtDao');
 const storagePaths = require('../utils/storagePaths');
 const archiveStorage = require('../services/archiveStorage');
 const archiveTemplates = require('../config/archiveTemplates');
+const projectMasterSegments = require('../services/projectMasterSegments');
 const { nowCN } = require('../utils/time');
 const localStorage = require('../services/localStorage');
 const { ALLOWED_REGIONS } = require('../utils/provinces');
@@ -498,6 +499,18 @@ async function performArchive(projectId, req) {
     throw err;
   }
 
+  // 部门负责人维护的分标段主数据覆盖值：单标段叠加到全局表单，多标段在归档标段数据中叠加
+  let projectSegmentsConfig = [];
+  try {
+    const parsed = JSON.parse(project.segments || '[]');
+    if (Array.isArray(parsed)) projectSegmentsConfig = parsed;
+  } catch { projectSegmentsConfig = []; }
+  const segOverrides = projectMasterDao.getSegmentOverrides(projectId);
+  const hasSegOverrides = Object.keys(segOverrides).length > 0;
+  if (hasSegOverrides && projectSegmentsConfig.length <= 1) {
+    Object.assign(finalFormData, projectMasterDao.applySegmentOverridesToFormData(segOverrides, finalFormData, 1));
+  }
+
   const year = readiness.year;
   // 新项目创建时已发号；历史草稿项目不再自动发号，必须由用户填写编号
   let projectNo = project.project_no || '';
@@ -560,13 +573,16 @@ async function performArchive(projectId, req) {
     const segmentFormData = req.body.segmentFormData || [];
     const formDataArray = segments.map((seg, i) => {
       const segNo = i + 1;
+      let segData;
       if (segmentFormData[i] && segmentFormData[i].formData) {
-        const segData = projectMasterDao.applyOverridesToFormData(projectId, { ...segmentFormData[i].formData });
-        segData.projectNo = projectNo;
-        return segData;
+        segData = projectMasterDao.applyOverridesToFormData(projectId, { ...segmentFormData[i].formData });
+      } else {
+        const segExtracted = segmentExtractedMap[segNo] || {};
+        segData = projectMasterDao.applyOverridesToFormData(projectId, { ...finalFormData, ...segExtracted });
       }
-      const segExtracted = segmentExtractedMap[segNo] || {};
-      const segData = projectMasterDao.applyOverridesToFormData(projectId, { ...finalFormData, ...segExtracted });
+      if (hasSegOverrides) {
+        segData = projectMasterDao.applySegmentOverridesToFormData(segOverrides, segData, segNo);
+      }
       segData.projectNo = projectNo;
       return segData;
     });

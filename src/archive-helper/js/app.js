@@ -563,6 +563,10 @@ app.component('archive-project-create-dialog', {
       categoryCode: 'tender',
       isLegacy: false,
       projectName: '',
+      shortName: '',
+      shortNameSource: '',
+      shortNameAuto: false,
+      suggesting: false,
       projectNo: '',
       submitting: false,
       categoryOptions: [
@@ -572,9 +576,31 @@ app.component('archive-project-create-dialog', {
       ]
     };
   },
+  computed: {
+    nameCharLength() {
+      return Array.from(String(this.projectName || '').trim()).length;
+    }
+  },
   watch: {
     visible(val) {
       if (val) this.resetForm();
+    },
+    projectName() {
+      const len = Array.from(String(this.projectName || '').trim()).length;
+      if (len <= 22) {
+        if (this.shortName || this.shortNameSource || this.shortNameAuto) {
+          this.shortName = '';
+          this.shortNameSource = '';
+          this.shortNameAuto = false;
+        }
+        return;
+      }
+      // 名称改动后，自动生成的简称作废，下次点击创建时重新推荐；用户手动填写的保留
+      if (this.shortNameAuto) {
+        this.shortName = '';
+        this.shortNameSource = '';
+        this.shortNameAuto = false;
+      }
     }
   },
   methods: {
@@ -582,6 +608,10 @@ app.component('archive-project-create-dialog', {
       this.categoryCode = this.defaultCategory || 'tender';
       this.isLegacy = false;
       this.projectName = '';
+      this.shortName = '';
+      this.shortNameSource = '';
+      this.shortNameAuto = false;
+      this.suggesting = false;
       this.projectNo = '';
       this.submitting = false;
     },
@@ -589,11 +619,55 @@ app.component('archive-project-create-dialog', {
       if (this.submitting) return;
       this.$emit('update:visible', false);
     },
+    focusField(field) {
+      this.$nextTick(() => {
+        const ref = field === 'shortName' ? this.$refs.shortNameInput : this.$refs.nameInput;
+        if (ref && typeof ref.focus === 'function') ref.focus();
+      });
+    },
+    onShortNameInput() {
+      this.shortNameAuto = false;
+      if (this.shortNameSource === 'ai' || this.shortNameSource === 'rule') this.shortNameSource = 'manual';
+    },
+    async suggestShortNameForCreate() {
+      if (this.suggesting) return;
+      const name = String(this.projectName || '').trim();
+      this.suggesting = true;
+      try {
+        const result = await DB.suggestShortName(name);
+        this.shortName = result.shortName || '';
+        this.shortNameSource = result.source === 'ai' ? 'ai' : 'rule';
+        this.shortNameAuto = true;
+        this.focusField('shortName');
+      } catch (error) {
+        ElMessage.error(error.message || '生成项目简称失败，请重试或手动填写');
+      } finally {
+        this.suggesting = false;
+      }
+    },
     async submit() {
+      if (this.submitting || this.suggesting) return;
       const name = String(this.projectName || '').trim();
       if (!name) {
         ElMessage.warning('请输入归档项目名称');
+        this.focusField('name');
         return;
+      }
+      const nameLen = Array.from(name).length;
+      let shortName = name;
+      if (nameLen > 22) {
+        const inputShort = String(this.shortName || '').trim();
+        if (!inputShort) {
+          // 首次点击：先生成推荐简称并展开输入框，用户确认/修改后再次点击才创建
+          await this.suggestShortNameForCreate();
+          return;
+        }
+        if (Array.from(inputShort).length > 22) {
+          ElMessage.warning('项目简称不能超过 22 个字');
+          this.focusField('shortName');
+          return;
+        }
+        shortName = inputShort;
       }
       const projectNo = String(this.projectNo || '').trim();
       if (this.categoryCode === 'cost' && projectNo.length > 60) {
@@ -604,6 +678,7 @@ app.component('archive-project-create-dialog', {
       try {
         const projectId = await DB.createProject(name, this.categoryCode, {
           projectNo,
+          shortName,
           isLegacy: this.categoryCode === 'cost' ? false : this.isLegacy
         });
         this.$emit('created', projectId);
@@ -611,6 +686,12 @@ app.component('archive-project-create-dialog', {
         ElMessage.success('归档项目已创建');
       } catch (error) {
         ElMessage.error(error.message || '创建归档项目失败');
+        const field = error && error.data && error.data.field;
+        if (field === 'shortName' || /简称/.test(String(error.message || ''))) {
+          this.focusField('shortName');
+        } else {
+          this.focusField('name');
+        }
       }
       this.submitting = false;
     }
@@ -670,7 +751,29 @@ app.component('archive-project-create-dialog', {
 
         <div class="create-field">
           <div class="create-label"><i>*</i>归档项目名称</div>
-          <el-input v-model="projectName" placeholder="如 施工监理招标" maxlength="200" show-word-limit />
+          <el-input ref="nameInput" v-model="projectName" placeholder="如 施工监理招标" maxlength="200" show-word-limit />
+          <div v-if="nameCharLength > 0 && nameCharLength <= 22" class="create-hint">名称不超过 22 字，项目简称与全称一致。</div>
+        </div>
+
+        <div v-if="nameCharLength > 22" class="create-field">
+          <div class="create-label">
+            <i>*</i>项目简称
+            <span class="create-optional">不超过 22 字，用于财务等外部系统</span>
+          </div>
+          <el-input
+            ref="shortNameInput"
+            v-model="shortName"
+            placeholder="请输入 22 字以内的项目简称"
+            maxlength="22"
+            show-word-limit
+            @input="onShortNameInput"
+          />
+          <div class="create-hint">
+            <template v-if="suggesting">正在生成推荐简称…</template>
+            <template v-else-if="shortNameSource === 'ai'">AI 推荐，可修改</template>
+            <template v-else-if="shortNameSource === 'rule'">规则推荐，可修改</template>
+            <template v-else>可修改；全称超过 22 字时需单独填写简称</template>
+          </div>
         </div>
 
         <div v-if="categoryCode === 'cost'" class="create-field">
@@ -685,7 +788,7 @@ app.component('archive-project-create-dialog', {
       <template #footer>
         <span class="create-foot-hint">创建后直接进入该归档项目的归档流程</span>
         <el-button @click="close">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">创建并开始归档</el-button>
+        <el-button type="primary" :loading="submitting || suggesting" @click="submit">创建并开始归档</el-button>
       </template>
     </el-dialog>
   `
@@ -1608,6 +1711,10 @@ app.component('project-page', {
       loading: true,
       editingName: false,
       tempName: '',
+      nameSaving: false,
+      editingShortName: false,
+      tempShortName: '',
+      shortNameSaving: false,
       pollingTimer: null,    // 文件状态轮询定时器
       segments: [],           // 标段列表 [{name: ''}]
       showSegmentConfig: false, // 是否展开标段配置
@@ -2332,19 +2439,96 @@ app.component('project-page', {
     },
     /**
      * 保存项目名称
+     * - <=22 字：服务端强制简称与全称一致
+     * - >22 字且原简称未自定义：先推荐简称，再随全称一起保存
      */
     async saveName() {
-      const name = this.tempName.trim();
+      if (this.nameSaving) return;
+      const name = String(this.tempName || '').trim();
       if (!name) {
         ElMessage.warning('项目名称不能为空');
         return;
       }
-      await DB.updateProject(this.projectId, { projectName: name });
-      if (this.project) {
-        this.project.projectName = name;
+      const oldName = (this.project && this.project.projectName) || '';
+      const oldShort = (this.project && this.project.shortName) || '';
+      const payload = { projectName: name };
+      this.nameSaving = true;
+      try {
+        if (Array.from(name).length > 22) {
+          const oldShortCustom = !!oldShort && oldShort !== oldName;
+          if (!oldShortCustom) {
+            try {
+              const res = await DB.suggestShortName(name);
+              if (res && res.shortName) payload.shortName = res.shortName;
+            } catch (e) { /* 推荐失败时由服务端规则兜底生成 */ }
+          }
+        }
+        const updated = await DB.updateProject(this.projectId, payload);
+        if (this.project) {
+          this.project.projectName = (updated && updated.projectName) || name;
+          if (updated && updated.shortName !== undefined) {
+            this.project.shortName = updated.shortName;
+          } else if (payload.shortName) {
+            this.project.shortName = payload.shortName;
+          }
+        }
+        this.editingName = false;
+        ElMessage.success('名称已更新');
+      } catch (error) {
+        ElMessage.error(error.message || '保存项目名称失败');
+      } finally {
+        this.nameSaving = false;
       }
-      this.editingName = false;
-      ElMessage.success('名称已更新');
+    },
+    /**
+     * 开始编辑项目简称（历史项目简称为空时，按全称预填或推荐）
+     */
+    async startEditShortName() {
+      if (this.isLocked || !this.project) return;
+      const full = String(this.project.projectName || '').trim();
+      const current = String(this.project.shortName || '');
+      this.tempShortName = current;
+      this.editingShortName = true;
+      if (!current && full) {
+        if (Array.from(full).length <= 22) {
+          this.tempShortName = full;
+        } else {
+          try {
+            const res = await DB.suggestShortName(full);
+            if (!String(this.tempShortName || '').trim() && res && res.shortName) {
+              this.tempShortName = res.shortName;
+            }
+          } catch (e) { /* 忽略，用户可手填 */ }
+        }
+      }
+    },
+    /**
+     * 保存项目简称（行内编辑）
+     */
+    async saveShortName() {
+      if (this.shortNameSaving) return;
+      const value = String(this.tempShortName || '').trim();
+      if (!value) {
+        ElMessage.warning('请输入项目简称');
+        return;
+      }
+      if (Array.from(value).length > 22) {
+        ElMessage.warning('项目简称不能超过 22 个字');
+        return;
+      }
+      this.shortNameSaving = true;
+      try {
+        const updated = await DB.updateProject(this.projectId, { shortName: value });
+        if (this.project) {
+          this.project.shortName = updated && updated.shortName !== undefined ? updated.shortName : value;
+        }
+        this.editingShortName = false;
+        ElMessage.success('简称已更新');
+      } catch (error) {
+        ElMessage.error(error.message || '保存简称失败');
+      } finally {
+        this.shortNameSaving = false;
+      }
     },
     /**
      * 试运行期修改项目编号（归档前创建人/管理员）
@@ -3529,20 +3713,46 @@ app.component('project-page', {
         <span>/</span>
         <b>{{ project ? project.projectName : '' }}</b>
       </div>
-      <!-- 页头：返回 + 可编辑标题 + 状态 -->
-      <div class="page-head">
-        <el-button text @click="navigateTo('#/projects')">← 返回列表</el-button>
-        <span v-if="!editingName" class="head-title" @click="startEditName" title="点击重命名">
-          {{ project ? project.projectName : '' }}
-        </span>
-        <template v-else>
-          <el-input v-model="tempName" size="small" style="width: 240px;" @keyup.enter="saveName" />
-          <el-button text size="small" @click="saveName">保存</el-button>
-          <el-button text size="small" @click="editingName = false">取消</el-button>
-        </template>
-        <el-tag v-if="isPendingReview" type="warning" size="small">待审核</el-tag>
-        <el-tag v-else-if="isPendingPaper" type="warning" size="small">待纸质核对</el-tag>
-        <el-tag v-else-if="isArchived" type="info" size="small">只读</el-tag>
+      <!-- 页头：返回 + 可编辑标题 + 状态 + 标题下副行（简称） -->
+      <div class="page-head page-head--stack">
+        <div class="head-row">
+          <el-button text @click="navigateTo('#/projects')">← 返回列表</el-button>
+          <span v-if="!editingName" class="head-title" @click="startEditName" title="点击重命名">
+            {{ project ? project.projectName : '' }}
+          </span>
+          <template v-else>
+            <el-input v-model="tempName" size="small" style="width: 240px;" @keyup.enter="saveName" />
+            <el-button text size="small" :loading="nameSaving" @click="saveName">保存</el-button>
+            <el-button text size="small" @click="editingName = false">取消</el-button>
+          </template>
+          <el-tag v-if="isPendingReview" type="warning" size="small">待审核</el-tag>
+          <el-tag v-else-if="isPendingPaper" type="warning" size="small">待纸质核对</el-tag>
+          <el-tag v-else-if="isArchived" type="info" size="small">只读</el-tag>
+        </div>
+        <div v-if="project" class="head-sub">
+          <span class="head-sub-label">简称：</span>
+          <template v-if="!editingShortName">
+            <span
+              class="head-sub-value"
+              :class="{ 'is-empty': !project.shortName }"
+              @click="startEditShortName"
+              title="点击修改简称"
+            >{{ project.shortName || '未填简称' }}</span>
+          </template>
+          <template v-else>
+            <el-input
+              v-model="tempShortName"
+              size="small"
+              style="width: 220px;"
+              maxlength="22"
+              show-word-limit
+              placeholder="请输入 22 字以内的简称"
+              @keyup.enter="saveShortName"
+            />
+            <el-button text size="small" :loading="shortNameSaving" @click="saveShortName">保存</el-button>
+            <el-button text size="small" @click="editingShortName = false">取消</el-button>
+          </template>
+        </div>
       </div>
 
       <div v-if="project" class="project-head-meta">
@@ -7014,9 +7224,8 @@ app.component('project-board-detail-page', {
         projectManager: '',
         techManager: '',
         totalInvestment: '',
-        contractAmount: '',
         entrustAmount: '',
-        bidDocumentFee: ''
+        segments: []
       },
       snapshotVisible: false,
       currentSnapshot: null,
@@ -7027,7 +7236,14 @@ app.component('project-board-detail-page', {
         totalInvestment: '总投资',
         contractAmount: '咨询费/代理费',
         entrustAmount: '委托金额',
-        bidDocumentFee: '标书款'
+        bidDocumentFee: '标书款',
+        winUnit: '中标单位',
+        winAmount: '中标金额'
+      },
+      segmentFieldLabels: {
+        winUnit: '中标单位',
+        bidDocumentFee: '标书款',
+        contractAmount: '咨询费/代理费'
       }
     };
   },
@@ -7058,6 +7274,20 @@ app.component('project-board-detail-page', {
       const m = this.detail && this.detail.master;
       return !!(m && Array.isArray(m.overriddenFields) && m.overriddenFields.includes(key));
     },
+    isSegmentOverridden(row, key) {
+      return !!(row && Array.isArray(row.overriddenFields) && row.overriddenFields.includes(key));
+    },
+    legacyFeesText(fees) {
+      if (!fees) return '';
+      const parts = [];
+      if (fees.contractAmount !== null && fees.contractAmount !== undefined) {
+        parts.push(`咨询费/代理费 ${this.masterAmount(fees.contractAmount)} 元`);
+      }
+      if (fees.bidDocumentFee !== null && fees.bidDocumentFee !== undefined) {
+        parts.push(`标书款 ${this.masterAmount(fees.bidDocumentFee)} 元`);
+      }
+      return parts.join('、');
+    },
     masterAmount(value) {
       if (value === null || value === undefined || value === '') return '—';
       return String(value);
@@ -7070,9 +7300,15 @@ app.component('project-board-detail-page', {
         projectManager: m.projectManager || '',
         techManager: m.techManager || '',
         totalInvestment: toInput(m.totalInvestment),
-        contractAmount: toInput(m.contractAmount),
         entrustAmount: toInput(m.entrustAmount),
-        bidDocumentFee: toInput(m.bidDocumentFee)
+        segments: (Array.isArray(m.segments) ? m.segments : []).map((seg) => ({
+          segmentNo: seg.segmentNo,
+          segmentName: seg.segmentName || '',
+          winAmount: seg.winAmount,
+          winUnit: seg.winUnit || '',
+          bidDocumentFee: toInput(seg.bidDocumentFee),
+          contractAmount: toInput(seg.contractAmount)
+        }))
       };
       this.masterEditVisible = true;
     },
@@ -7093,7 +7329,24 @@ app.component('project-board-detail-page', {
     changedFieldLabels(keys) {
       const list = Array.isArray(keys) ? keys : [];
       if (!list.length) return '—';
-      return list.map((k) => this.masterFieldLabels[k] || k).join('、');
+      return list.map((k) => {
+        const m = /^segments\.(\d+)\.(.+)$/.exec(String(k));
+        if (m) {
+          const segNo = m[1];
+          const fieldKey = m[2];
+          const segs = (this.detail && this.detail.master && Array.isArray(this.detail.master.segments))
+            ? this.detail.master.segments
+            : [];
+          const seg = segs.find((s) => String(s.segmentNo) === String(segNo));
+          const segLabel = (seg && seg.segmentName) || `标段${segNo}`;
+          return `${segLabel} · ${this.segmentFieldLabels[fieldKey] || this.masterFieldLabels[fieldKey] || fieldKey}`;
+        }
+        return this.masterFieldLabels[k] || k;
+      }).join('、');
+    },
+    isSnapshotSegmentChanged(snapshot, segment, key) {
+      if (!snapshot || !segment || !Array.isArray(snapshot.changedFields)) return false;
+      return snapshot.changedFields.includes(`segments.${segment.segmentNo}.${key}`);
     },
     fmtSnapshotTime(value) {
       if (!value) return '';
@@ -7112,7 +7365,8 @@ app.component('project-board-detail-page', {
         const text = this.masterAmount(v);
         return text === '—' ? text : `${text} 万元`;
       };
-      return [
+      const segs = Array.isArray(m.segments) ? m.segments : [];
+      const rows = [
         { key: 'projectNo', label: '项目编号', value: m.projectNo || '—' },
         { key: 'categoryName', label: '项目类别', value: m.categoryName || '—' },
         { key: 'companyName', label: '所属公司', value: m.companyName || '—' },
@@ -7121,12 +7375,18 @@ app.component('project-board-detail-page', {
         { key: 'clientUnit', label: '业主 / 委托单位', value: m.clientUnit || '—' },
         { key: 'projectManager', label: '项目负责人', value: m.projectManager || '—' },
         { key: 'techManager', label: '技术负责人', value: m.techManager || '—' },
-        { key: 'totalInvestment', label: '总投资', value: amount(m.totalInvestment) },
-        { key: 'contractAmount', label: '咨询费/代理费', value: amount(m.contractAmount) },
-        { key: 'entrustAmount', label: '委托金额', value: amount(m.entrustAmount) },
-        { key: 'bidDocumentFee', label: '标书款', value: amount(m.bidDocumentFee) },
-        { key: 'archiveStatus', label: '归档状态', value: this.archiveStatusText(m.archiveStatus) }
+        { key: 'totalInvestment', label: '总投资', value: amount(m.totalInvestment) }
       ];
+      // 旧快照没有分标段信息时，仍展示原项目级费用字段（万元）
+      if (!segs.length) {
+        rows.push({ key: 'contractAmount', label: '咨询费/代理费（历史项目级）', value: amount(m.contractAmount) });
+      }
+      rows.push({ key: 'entrustAmount', label: '委托金额', value: amount(m.entrustAmount) });
+      if (!segs.length) {
+        rows.push({ key: 'bidDocumentFee', label: '标书款（历史项目级）', value: amount(m.bidDocumentFee) });
+      }
+      rows.push({ key: 'archiveStatus', label: '归档状态', value: this.archiveStatusText(m.archiveStatus) });
+      return rows;
     },
     goBack() {
       navigateTo('/board');
@@ -7174,17 +7434,23 @@ app.component('project-board-detail-page', {
   },
   template: `
     <div class="page-container">
-      <div class="page-head">
-        <el-button text @click="goBack">← 返回项目看板</el-button>
-        <template v-if="detail && detail.project">
-          <span class="ui-code">{{ detail.project.projectNo }}</span>
-          <span class="head-title">{{ detail.project.name }}</span>
-          <span class="ui-tag ui-tag--primary">{{ detail.project.categoryName }}</span>
-          <span class="ui-tag ui-tag--neutral">{{ detail.project.companyLabel }}</span>
-          <span v-if="detail.project.isLegacy" class="ui-tag ui-tag--neutral">历史项目</span>
-        </template>
-        <div class="head-actions" v-if="detail && detail.project">
-          <el-button @click="goArchive">查看归档项目</el-button>
+      <div class="page-head page-head--stack">
+        <div class="head-row">
+          <el-button text @click="goBack">← 返回项目看板</el-button>
+          <template v-if="detail && detail.project">
+            <span class="ui-code">{{ detail.project.projectNo }}</span>
+            <span class="head-title">{{ detail.project.name }}</span>
+            <span class="ui-tag ui-tag--primary">{{ detail.project.categoryName }}</span>
+            <span class="ui-tag ui-tag--neutral">{{ detail.project.companyLabel }}</span>
+            <span v-if="detail.project.isLegacy" class="ui-tag ui-tag--neutral">历史项目</span>
+          </template>
+          <div class="head-actions" v-if="detail && detail.project">
+            <el-button @click="goArchive">查看归档项目</el-button>
+          </div>
+        </div>
+        <div v-if="detail && detail.project && detail.project.shortName" class="head-sub">
+          <span class="head-sub-label">简称：</span>
+          <span class="head-sub-value is-readonly">{{ detail.project.shortName }}</span>
         </div>
       </div>
 
@@ -7208,7 +7474,7 @@ app.component('project-board-detail-page', {
             <div v-else class="ui-hint">{{ detail.project.categoryName }}节点模板待业务确认，暂不计算进度</div>
           </div>
 
-          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start;">
+          <div style="display: grid; grid-template-columns: minmax(0, 1fr) 540px; gap: 16px; align-items: start;">
             <div style="display: flex; flex-direction: column; gap: 16px; min-width: 0;">
               <!-- 回款条款 -->
               <div class="ui-card">
@@ -7317,16 +7583,53 @@ app.component('project-board-detail-page', {
                   <span>{{ masterAmount(detail.master.totalInvestment) }} 万元</span>
                 </div>
                 <div class="ui-kv-row">
-                  <span>咨询费/代理费 <el-tag v-if="isMasterOverridden('contractAmount')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
-                  <span>{{ masterAmount(detail.master.contractAmount) }} 万元</span>
-                </div>
-                <div class="ui-kv-row">
                   <span>委托金额 <el-tag v-if="isMasterOverridden('entrustAmount')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
                   <span>{{ masterAmount(detail.master.entrustAmount) }} 万元</span>
                 </div>
-                <div class="ui-kv-row">
-                  <span>标书款 <el-tag v-if="isMasterOverridden('bidDocumentFee')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag></span>
-                  <span>{{ masterAmount(detail.master.bidDocumentFee) }} 万元</span>
+                <div class="master-seg-block">
+                  <div class="master-seg-head">
+                    分标段信息
+                    <span class="ui-card-sub">中标单位来自归档标段；标书款、咨询费/代理费由部门负责人维护（单位：元）</span>
+                  </div>
+                  <el-table
+                    v-if="detail.master.segments && detail.master.segments.length"
+                    :data="detail.master.segments"
+                    size="small"
+                    border
+                    style="width: 100%;"
+                  >
+                    <el-table-column label="标段" min-width="64">
+                      <template #default="{ row }">{{ row.segmentName || '本项目' }}</template>
+                    </el-table-column>
+                    <el-table-column label="中标单位" min-width="110">
+                      <template #default="{ row }">
+                        <span>{{ row.winUnit || '—' }}</span>
+                        <el-tag v-if="isSegmentOverridden(row, 'winUnit')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="中标金额（元）" width="96" align="right">
+                      <template #default="{ row }">{{ masterAmount(row.winAmount) }}</template>
+                    </el-table-column>
+                    <el-table-column label="标书款（元）" width="92" align="right">
+                      <template #default="{ row }">
+                        <span>{{ masterAmount(row.bidDocumentFee) }}</span>
+                        <el-tag v-if="isSegmentOverridden(row, 'bidDocumentFee')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="咨询费/代理费（元）" width="118" align="right">
+                      <template #default="{ row }">
+                        <span>{{ masterAmount(row.contractAmount) }}</span>
+                        <el-tag v-if="isSegmentOverridden(row, 'contractAmount')" size="small" type="warning" effect="plain" style="margin-left:4px;">已修改</el-tag>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                  <div v-else class="ui-hint">暂无标段信息</div>
+                  <div v-if="detail.master.totals" class="master-seg-total">
+                    合计：中标金额 {{ masterAmount(detail.master.totals.winAmount) }} 元 · 标书款 {{ masterAmount(detail.master.totals.bidDocumentFee) }} 元 · 咨询费/代理费 {{ masterAmount(detail.master.totals.contractAmount) }} 元
+                  </div>
+                  <div v-if="detail.master.legacyGlobalFees" class="ui-hint" style="margin-top:6px;">
+                    历史项目级值：{{ legacyFeesText(detail.master.legacyGlobalFees) }}（未分标段，仅参考）
+                  </div>
                 </div>
                 <div class="ui-kv-row"><span>归档状态</span><span>{{ archiveStatusText(detail.master.archiveStatus) }}</span></div>
               </div>
@@ -7364,33 +7667,53 @@ app.component('project-board-detail-page', {
       </div>
 
       <!-- 编辑项目主数据（部门负责人 / 管理员） -->
-      <el-dialog v-model="masterEditVisible" title="编辑项目主数据" width="560px" :close-on-click-modal="false">
+      <el-dialog v-model="masterEditVisible" title="编辑项目主数据" width="660px" :close-on-click-modal="false">
         <div class="ui-hint" style="margin-bottom: 14px; line-height: 1.8;">
           本次修改的字段保存后以部门负责人录入为准；后续归档存储/提取涉及这些字段时不会覆盖已修改字段（未修改字段仍由归档提取更新）。每次保存都会生成一条版本快照。
         </div>
-        <el-form label-width="170px" style="padding-right: 12px;">
-          <el-form-item label="业主 / 委托单位">
-            <el-input v-model="masterEditForm.clientUnit" placeholder="业主 / 委托单位名称" />
-          </el-form-item>
-          <el-form-item label="项目负责人">
-            <el-input v-model="masterEditForm.projectManager" placeholder="多人可用顿号分隔" />
-          </el-form-item>
-          <el-form-item label="技术负责人">
-            <el-input v-model="masterEditForm.techManager" placeholder="多人可用顿号分隔" />
-          </el-form-item>
-          <el-form-item label="总投资（万元）">
-            <el-input v-model="masterEditForm.totalInvestment" type="number" step="any" placeholder="可空" />
-          </el-form-item>
-          <el-form-item label="咨询费/代理费（万元）">
-            <el-input v-model="masterEditForm.contractAmount" type="number" step="any" placeholder="可空" />
-          </el-form-item>
-          <el-form-item label="委托金额（万元）">
-            <el-input v-model="masterEditForm.entrustAmount" type="number" step="any" placeholder="可空" />
-          </el-form-item>
-          <el-form-item label="标书款（万元）">
-            <el-input v-model="masterEditForm.bidDocumentFee" type="number" step="any" placeholder="可空" />
-          </el-form-item>
-        </el-form>
+        <div style="max-height: 58vh; overflow-y: auto; padding-right: 6px;">
+          <el-form label-width="170px" style="padding-right: 12px;">
+            <el-form-item label="业主 / 委托单位">
+              <el-input v-model="masterEditForm.clientUnit" placeholder="业主 / 委托单位名称" />
+            </el-form-item>
+            <el-form-item label="项目负责人">
+              <el-input v-model="masterEditForm.projectManager" placeholder="多人可用顿号分隔" />
+            </el-form-item>
+            <el-form-item label="技术负责人">
+              <el-input v-model="masterEditForm.techManager" placeholder="多人可用顿号分隔" />
+            </el-form-item>
+            <el-form-item label="总投资（万元）">
+              <el-input v-model="masterEditForm.totalInvestment" type="number" step="any" placeholder="可空" />
+            </el-form-item>
+            <el-form-item label="委托金额（万元）">
+              <el-input v-model="masterEditForm.entrustAmount" type="number" step="any" placeholder="可空" />
+            </el-form-item>
+            <div v-if="detail && detail.master && detail.master.legacyGlobalFees" class="ui-hint" style="margin: 0 0 12px 170px;">
+              历史项目级值：{{ legacyFeesText(detail.master.legacyGlobalFees) }}（未分标段，仅参考）
+            </div>
+            <div v-if="masterEditForm.segments && masterEditForm.segments.length" class="master-seg-edit">
+              <div class="master-seg-edit-head">
+                分标段信息
+                <span class="ui-card-sub">标书款、咨询费/代理费单位：元；中标金额来自归档标段（只读）</span>
+              </div>
+              <div v-for="seg in masterEditForm.segments" :key="seg.segmentNo" class="master-seg-edit-card">
+                <div class="master-seg-edit-title">
+                  <span>{{ seg.segmentName || '本项目' }}</span>
+                  <span class="ui-small ui-muted">中标金额：{{ masterAmount(seg.winAmount) }} 元</span>
+                </div>
+                <el-form-item label="中标单位">
+                  <el-input v-model="seg.winUnit" placeholder="中标单位名称" />
+                </el-form-item>
+                <el-form-item label="标书款（元）">
+                  <el-input v-model="seg.bidDocumentFee" type="number" step="any" placeholder="可空" />
+                </el-form-item>
+                <el-form-item label="咨询费/代理费（元）">
+                  <el-input v-model="seg.contractAmount" type="number" step="any" placeholder="可空" />
+                </el-form-item>
+              </div>
+            </div>
+          </el-form>
+        </div>
         <template #footer>
           <el-button @click="masterEditVisible = false">取消</el-button>
           <el-button type="primary" :loading="masterSaving" @click="saveMasterEdit">保存</el-button>
@@ -7411,6 +7734,35 @@ app.component('project-board-detail-page', {
               </template>
             </el-table-column>
           </el-table>
+          <div v-if="currentSnapshot.master && currentSnapshot.master.segments && currentSnapshot.master.segments.length" style="margin-top: 14px;">
+            <div class="ui-small ui-muted" style="margin-bottom: 6px;">分标段信息（单位：元）</div>
+            <el-table :data="currentSnapshot.master.segments" size="small" border>
+              <el-table-column label="标段" min-width="80">
+                <template #default="{ row }">{{ row.segmentName || '本项目' }}</template>
+              </el-table-column>
+              <el-table-column label="中标单位" min-width="130">
+                <template #default="{ row }">
+                  <span :class="{ 'snapshot-changed-value': isSnapshotSegmentChanged(currentSnapshot, row, 'winUnit') }">{{ row.winUnit || '—' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="中标金额（元）" width="110" align="right">
+                <template #default="{ row }">{{ masterAmount(row.winAmount) }}</template>
+              </el-table-column>
+              <el-table-column label="标书款（元）" width="100" align="right">
+                <template #default="{ row }">
+                  <span :class="{ 'snapshot-changed-value': isSnapshotSegmentChanged(currentSnapshot, row, 'bidDocumentFee') }">{{ masterAmount(row.bidDocumentFee) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="咨询费/代理费（元）" width="130" align="right">
+                <template #default="{ row }">
+                  <span :class="{ 'snapshot-changed-value': isSnapshotSegmentChanged(currentSnapshot, row, 'contractAmount') }">{{ masterAmount(row.contractAmount) }}</span>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div v-if="currentSnapshot.master.totals" class="ui-hint" style="margin-top: 6px;">
+              合计：中标金额 {{ masterAmount(currentSnapshot.master.totals.winAmount) }} 元 · 标书款 {{ masterAmount(currentSnapshot.master.totals.bidDocumentFee) }} 元 · 咨询费/代理费 {{ masterAmount(currentSnapshot.master.totals.contractAmount) }} 元
+            </div>
+          </div>
         </template>
         <template #footer>
           <el-button @click="snapshotVisible = false">关闭</el-button>
@@ -7434,6 +7786,7 @@ app.component('finance-workbench-page', {
       projects: [],
       categories: [],
       selectedProjectId: '',
+      projectSearchQuery: '',
       year: now.getFullYear(),
       month: now.getMonth() + 1,
       flows: [],
@@ -7472,11 +7825,17 @@ app.component('finance-workbench-page', {
       const y = new Date().getFullYear();
       return [y, y - 1, y - 2, y - 3];
     },
+    filteredProjects() {
+      const q = String(this.projectSearchQuery || '').trim().toLowerCase();
+      if (!q) return this.projects;
+      return this.projects.filter((p) => [p.projectNo, p.shortName, p.projectName]
+        .some((v) => String(v || '').toLowerCase().includes(q)));
+    },
     previewText() {
       const p = this.projects.find((x) => x.projectId === this.form.projectId || x.id === this.form.projectId);
       const cat = this.categories.find((c) => c.key === this.form.categoryKey);
       const ft = this.flowTypes.find((f) => f.code === this.form.flowType);
-      return `${p ? p.projectName || p.name : '未选项目'} · ${ft ? ft.label : ''} · ${cat ? cat.name : '未选类别'} · ${this.form.amountYuan || '0'} 元 · ${this.form.occurDate}`;
+      return `${p ? (p.shortName || p.projectName || p.name) : '未选项目'} · ${ft ? ft.label : ''} · ${cat ? cat.name : '未选类别'} · ${this.form.amountYuan || '0'} 元 · ${this.form.occurDate}`;
     }
   },
   async mounted() {
@@ -7501,9 +7860,19 @@ app.component('finance-workbench-page', {
         const res = await DB.getProjects({ page: 1, pageSize: 1000 });
         this.projects = (res.projects || []).map((p) => ({
           id: p.projectId, projectId: p.projectId, projectNo: p.projectNo || '',
-          name: p.projectName, projectName: p.projectName, categoryName: p.categoryName || ''
+          name: p.projectName, projectName: p.projectName, shortName: p.shortName || '',
+          categoryName: p.categoryName || ''
         }));
       } catch (e) { this.projects = []; }
+    },
+    onProjectFilter(query) {
+      this.projectSearchQuery = query || '';
+    },
+    onProjectVisibleChange(visible) {
+      if (!visible) this.projectSearchQuery = '';
+    },
+    projectOptionLabel(p) {
+      return (p.projectNo ? p.projectNo + ' · ' : '') + (p.shortName || p.projectName || p.name || '');
     },
     categoryDisabled(cat) {
       return !(cat.flowTypes || []).includes(this.form.flowType);
@@ -7663,8 +8032,23 @@ app.component('finance-workbench-page', {
           <div class="ui-form-grid">
             <div class="ui-form-field">
               <div class="ui-form-label">项目 *（搜索名称或编号）</div>
-              <el-select v-model="form.projectId" filterable clearable placeholder="选择项目" style="width: 100%;" @change="onProjectChange">
-                <el-option v-for="p in projects" :key="p.id" :label="(p.projectNo ? p.projectNo + ' · ' : '') + p.projectName" :value="p.id" />
+              <el-select
+                v-model="form.projectId"
+                filterable
+                clearable
+                placeholder="选择项目"
+                style="width: 100%;"
+                :filter-method="onProjectFilter"
+                @change="onProjectChange"
+                @visible-change="onProjectVisibleChange"
+              >
+                <el-option
+                  v-for="p in filteredProjects"
+                  :key="p.id"
+                  :label="projectOptionLabel(p)"
+                  :title="p.projectName"
+                  :value="p.id"
+                />
               </el-select>
             </div>
             <div class="ui-form-field">

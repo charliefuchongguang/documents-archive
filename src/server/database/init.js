@@ -10,7 +10,7 @@ try {
   Database = null;
 }
 
-const DB_PATH = path.join(__dirname, 'archive.db');
+const DB_PATH = process.env.ARCHIVE_DB_PATH || path.join(__dirname, 'archive.db');
 
 /** @type {import('better-sqlite3').Database} */
 let db = null;
@@ -37,6 +37,7 @@ function initDatabase() {
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        short_name TEXT DEFAULT '',
         status TEXT DEFAULT 'draft',
         created_by TEXT,
         created_by_name TEXT,
@@ -373,6 +374,7 @@ function initDatabase() {
       'ALTER TABLE projects ADD COLUMN archive_template TEXT DEFAULT \'\'',
       'ALTER TABLE projects ADD COLUMN project_no TEXT DEFAULT \'\'',
       'ALTER TABLE projects ADD COLUMN is_legacy INTEGER DEFAULT 0',
+      'ALTER TABLE projects ADD COLUMN short_name TEXT DEFAULT \'\'',
       'ALTER TABLE merged_data ADD COLUMN segment_form_data TEXT',
       'ALTER TABLE files ADD COLUMN has_paper INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE files ADD COLUMN paper_reviewed INTEGER NOT NULL DEFAULT 0',
@@ -390,7 +392,17 @@ function initDatabase() {
       // 手机号唯一（允许多个 NULL）
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone)');
     } catch (e) { /* 忽略 */ }
-    // 归档项目不做同名查重（同一工程下分年度/分标段同名是真实业务）
+    // 归档项目全称/简称全局唯一（历史重复数据保留不动；存在重复时索引创建失败不会阻塞启动，应用层校验仍生效）
+    try {
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_name_unique ON projects(name)');
+    } catch (e) {
+      console.warn('[init] 项目全称存在历史重复或唯一索引创建失败，已跳过全称唯一索引:', e.message);
+    }
+    try {
+      db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_short_name_unique ON projects(short_name) WHERE short_name <> ''");
+    } catch (e) {
+      console.warn('[init] 项目简称存在历史重复或唯一索引创建失败，已跳过简称唯一索引:', e.message);
+    }
     try {
       db.exec('CREATE INDEX IF NOT EXISTS idx_psi_seg_win_date ON project_search_segment(win_notice_date)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_psi_seg_win_amount ON project_search_segment(win_amount)');
