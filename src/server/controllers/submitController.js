@@ -6,11 +6,13 @@
  * - 管理员导出归档数据
  */
 const dao = require('../database/dao');
+const projectMasterDao = require('../database/projectMasterDao');
 const archiveDao = require('../database/archiveDao');
 const userMgmtDao = require('../database/userMgmtDao');
 const storagePaths = require('../utils/storagePaths');
 const archiveStorage = require('../services/archiveStorage');
 const archiveTemplates = require('../config/archiveTemplates');
+const projectMasterSegments = require('../services/projectMasterSegments');
 const { nowCN } = require('../utils/time');
 const localStorage = require('../services/localStorage');
 const { ALLOWED_REGIONS } = require('../utils/provinces');
@@ -438,7 +440,11 @@ function prepareArchiveContext(project, projectId, req) {
       : existingMerged.form_data)
     : {};
 
-  const finalFormData = { ...globalExtracted, ...existingFormData };
+  // 归档存储时：部门负责人修改过的主数据字段以覆盖值为准，后续提取数据不覆盖这些字段
+  const finalFormData = projectMasterDao.applyOverridesToFormData(
+    projectId,
+    { ...globalExtracted, ...existingFormData }
+  );
 
   let extraSegmentFormData = req?.body?.segmentFormData || [];
   if ((!extraSegmentFormData || extraSegmentFormData.length === 0) && existingMerged?.segment_form_data) {
@@ -491,6 +497,18 @@ async function performArchive(projectId, req) {
     const err = new Error(readiness.errors.join('；'));
     err.statusCode = 400;
     throw err;
+  }
+
+  // 部门负责人维护的分标段主数据覆盖值：单标段叠加到全局表单，多标段在归档标段数据中叠加
+  let projectSegmentsConfig = [];
+  try {
+    const parsed = JSON.parse(project.segments || '[]');
+    if (Array.isArray(parsed)) projectSegmentsConfig = parsed;
+  } catch { projectSegmentsConfig = []; }
+  const segOverrides = projectMasterDao.getSegmentOverrides(projectId);
+  const hasSegOverrides = Object.keys(segOverrides).length > 0;
+  if (hasSegOverrides && projectSegmentsConfig.length <= 1) {
+    Object.assign(finalFormData, projectMasterDao.applySegmentOverridesToFormData(segOverrides, finalFormData, 1));
   }
 
   const year = readiness.year;
@@ -555,13 +573,16 @@ async function performArchive(projectId, req) {
     const segmentFormData = req.body.segmentFormData || [];
     const formDataArray = segments.map((seg, i) => {
       const segNo = i + 1;
+      let segData;
       if (segmentFormData[i] && segmentFormData[i].formData) {
-        const segData = { ...segmentFormData[i].formData };
-        segData.projectNo = projectNo;
-        return segData;
+        segData = projectMasterDao.applyOverridesToFormData(projectId, { ...segmentFormData[i].formData });
+      } else {
+        const segExtracted = segmentExtractedMap[segNo] || {};
+        segData = projectMasterDao.applyOverridesToFormData(projectId, { ...finalFormData, ...segExtracted });
       }
-      const segExtracted = segmentExtractedMap[segNo] || {};
-      const segData = { ...finalFormData, ...segExtracted };
+      if (hasSegOverrides) {
+        segData = projectMasterDao.applySegmentOverridesToFormData(segOverrides, segData, segNo);
+      }
       segData.projectNo = projectNo;
       return segData;
     });

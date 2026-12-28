@@ -10,7 +10,7 @@ try {
   Database = null;
 }
 
-const DB_PATH = path.join(__dirname, 'archive.db');
+const DB_PATH = process.env.ARCHIVE_DB_PATH || path.join(__dirname, 'archive.db');
 
 /** @type {import('better-sqlite3').Database} */
 let db = null;
@@ -37,6 +37,7 @@ function initDatabase() {
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        short_name TEXT DEFAULT '',
         status TEXT DEFAULT 'draft',
         created_by TEXT,
         created_by_name TEXT,
@@ -373,10 +374,14 @@ function initDatabase() {
       'ALTER TABLE projects ADD COLUMN archive_template TEXT DEFAULT \'\'',
       'ALTER TABLE projects ADD COLUMN project_no TEXT DEFAULT \'\'',
       'ALTER TABLE projects ADD COLUMN is_legacy INTEGER DEFAULT 0',
+      'ALTER TABLE projects ADD COLUMN short_name TEXT DEFAULT \'\'',
       'ALTER TABLE merged_data ADD COLUMN segment_form_data TEXT',
       'ALTER TABLE files ADD COLUMN has_paper INTEGER NOT NULL DEFAULT 0',
       'ALTER TABLE files ADD COLUMN paper_reviewed INTEGER NOT NULL DEFAULT 0',
-      'ALTER TABLE files ADD COLUMN folder_key TEXT DEFAULT \'\''
+      'ALTER TABLE files ADD COLUMN folder_key TEXT DEFAULT \'\'',
+      // 修改记录：2026-12-23 统一登录影子用户字段
+      'ALTER TABLE users ADD COLUMN unified_user_id TEXT',
+      'ALTER TABLE users ADD COLUMN unified_dept_id INTEGER'
     ];
     for (const sql of alterStatements) {
       try { db.exec(sql); } catch (e) { /* 列已存在，忽略 */ }
@@ -387,7 +392,17 @@ function initDatabase() {
       // 手机号唯一（允许多个 NULL）
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone)');
     } catch (e) { /* 忽略 */ }
-    // 归档项目不做同名查重（同一工程下分年度/分标段同名是真实业务）
+    // 归档项目全称/简称全局唯一（历史重复数据保留不动；存在重复时索引创建失败不会阻塞启动，应用层校验仍生效）
+    try {
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_name_unique ON projects(name)');
+    } catch (e) {
+      console.warn('[init] 项目全称存在历史重复或唯一索引创建失败，已跳过全称唯一索引:', e.message);
+    }
+    try {
+      db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_short_name_unique ON projects(short_name) WHERE short_name <> ''");
+    } catch (e) {
+      console.warn('[init] 项目简称存在历史重复或唯一索引创建失败，已跳过简称唯一索引:', e.message);
+    }
     try {
       db.exec('CREATE INDEX IF NOT EXISTS idx_psi_seg_win_date ON project_search_segment(win_notice_date)');
       db.exec('CREATE INDEX IF NOT EXISTS idx_psi_seg_win_amount ON project_search_segment(win_amount)');
@@ -413,6 +428,12 @@ function initDatabase() {
 
     // 部门种子 + 地域/分类→部门规则 + 项目部门回填
     migrateDepartmentRulesData(db);
+
+    // 修改记录：2026-12-23 统一登录：会话表 + 业务部门与规则对齐
+    migrateUnifiedAuthSchema(db);
+
+    // 项目主数据（部门负责人覆盖值 + 修改快照）
+    try { require('./projectMasterDao').ensureTables(db); } catch (e) { /* 忽略 */ }
 
     // 费用类别字典种子（财务流水）
     migrateFinanceSeed(db);
@@ -465,6 +486,7 @@ function migrateUserManagementData(db) {
     { code: 'user', name: '普通用户', description: '普通业务用户', isSystem: 1 },
     { code: 'finance', name: '财务', description: '项目看板全部只读 + 财务工作台流水录入', isSystem: 1 },
     { code: 'dept_head', name: '部门长', description: '仅本部门（按地域/分类规则推导）项目可见', isSystem: 1 },
+    { code: 'dept_manager', name: '部门负责人', description: '本部门项目可见，可修改本部门项目主数据', isSystem: 1 },
     { code: 'exec', name: '公司领导', description: '全公司项目只读', isSystem: 1 }
   ];
   const roleIds = {};
@@ -745,6 +767,68 @@ function migrateDepartmentRulesData(db) {
     tx();
   } catch (e) {
     console.warn('[数据库] 项目部门规则回填失败:', e.message);
+  }
+}
+
+/**
+ * 统一登录配套：会话表、影子字段索引、业务部门与地域规则对齐
+ * 修改记录：2026-12-23
+ * @param {import('better-sqlite3').Database} db
+ */
+function migrateUnifiedAuthSchema(db) {
+  const crypto = require('crypto');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      jti TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      unified_token TEXT NOT NULL,
+      expires_at TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    )
+  `);
+  try {
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_unified_user_id ON users(unified_user_id)');
+  } catch (e) { /* 忽略 */ }
+
+  const deptSeeds = [
+    { name: '公司领导', sortOrder: 5 },
+    { name: '中交建设', sortOrder: 6 },
+    { name: '中交咨询', sortOrder: 7 },
+    { name: '总办', sortOrder: 8 },
+    { name: '业务一部', sortOrder: 12 },
+    { name: '业务二部', sortOrder: 13 },
+    { name: '业务三部', sortOrder: 14 },
+    { name: '业务四部', sortOrder: 15 },
+    { name: '业务五部', sortOrder: 16 },
+    { name: '造价部', sortOrder: 17 },
+    { name: '平台部', sortOrder: 18 }
+  ];
+  for (const seed of deptSeeds) {
+    const row = db.prepare('SELECT id FROM departments WHERE name = ?').get(seed.name);
+    if (!row) {
+      db.prepare('INSERT INTO departments (id, name, description, sort_order) VALUES (?, ?, ?, ?)').run(
+        crypto.randomUUID(), seed.name, '统一用户部门同步', seed.sortOrder
+      );
+    }
+  }
+
+  // 历史规则指向「一部」等种子部门，用户实际在「业务一部」；对齐后普通用户才能看到本部门项目
+  const aliasPairs = [
+    ['一部', '业务一部'],
+    ['二部', '业务二部'],
+    ['三部', '业务三部'],
+    ['四部', '业务四部']
+  ];
+  for (const [fromName, toName] of aliasPairs) {
+    const from = db.prepare('SELECT id FROM departments WHERE name = ?').get(fromName);
+    const to = db.prepare('SELECT id FROM departments WHERE name = ?').get(toName);
+    if (!from || !to || from.id === to.id) continue;
+    db.prepare('UPDATE department_rules SET department_id = ?, updated_at = datetime(\'now\') WHERE department_id = ?')
+      .run(to.id, from.id);
+    db.prepare('UPDATE projects SET department_id = ? WHERE department_id = ?').run(to.id, from.id);
+    try {
+      db.prepare('UPDATE contracts SET department_id = ? WHERE department_id = ?').run(to.id, from.id);
+    } catch (e) { /* 合同表可能尚未建立 */ }
   }
 }
 

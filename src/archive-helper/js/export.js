@@ -137,7 +137,7 @@ const date = dayjs().format('YYYYMMDD');
       // '汇总纳税',
       '统一社会信用代码', '付款类',
       '所属合同', '子合同数',
-      '合同金额（万元）', '来源'
+      '咨询费/代理费（万元）', '来源'
     ];
 
     const rows = contracts.map((c) => [

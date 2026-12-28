@@ -51,6 +51,27 @@ module.exports = {
   // 服务配置
   port: process.env.PORT || 3000,
   jwtSecret: process.env.JWT_SECRET || 'default-secret',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '3h',
+
+  // 统一用户接口（bjzcc-api，公司统一账号体系）
+  // 测试环境 192.168.3.54:8670 / 正式环境 192.168.3.55:8670，部署时用环境变量覆盖
+  unifiedAuth: {
+    // 必须在 .env 显式配置（测试 192.168.3.54:8670 / 正式 192.168.3.55:8670），不设默认值，避免静默连到错误环境
+    baseUrl: String(process.env.UNIFIED_AUTH_BASE_URL || '').trim().replace(/\/+$/, ''),
+    appId: String(process.env.UNIFIED_APP_ID || 'dangan').trim() || 'dangan',
+    // 财务角色白名单（统一用户名，逗号分隔）：统一系统只区分管理员/普通用户，
+    // 财务工作台与财务工具箱依赖本系统 finance 角色，由该白名单授予
+    financeUsers: String(process.env.UNIFIED_FINANCE_USERS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    // 部门负责人白名单（统一用户名，逗号分隔）：名单内用户登录后获得 dept_manager 角色（本部门项目可见 + 可修改项目主数据）
+    // 留空时：保留本地已有 dept_manager 角色，或按统一系统返回的角色名「部门负责人」识别
+    deptManagerUsers: String(process.env.UNIFIED_DEPT_MANAGER_USERS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  },
 
   // 阿里云百炼（DashScope OpenAI 兼容模式）
   bailian: {

@@ -205,8 +205,12 @@ function rebuildProjectSearchIndex(projectId) {
   }
 
   const row = db.prepare('SELECT form_data, segment_form_data FROM merged_data WHERE project_id = ?').get(projectId);
-  if (!row) {
-    // 无合并数据：不建 A 行（表单字段搜不到）；清掉旧索引
+  let overrides = {};
+  try {
+    overrides = require('./projectMasterDao').getOverrides(projectId, db);
+  } catch (e) { overrides = {}; }
+  if (!row && !Object.keys(overrides).length) {
+    // 无合并数据且无部门负责人主数据：不建 A 行（表单字段搜不到）；清掉旧索引
     db.prepare('DELETE FROM project_search_segment WHERE project_id = ?').run(projectId);
     db.prepare('DELETE FROM project_search_index WHERE project_id = ?').run(projectId);
     return;
@@ -214,18 +218,22 @@ function rebuildProjectSearchIndex(projectId) {
 
   let formData = {};
   let segmentFormData = null;
-  try {
-    formData = typeof row.form_data === 'string' ? JSON.parse(row.form_data || '{}') : (row.form_data || {});
-  } catch {
-    formData = {};
+  if (row) {
+    try {
+      formData = typeof row.form_data === 'string' ? JSON.parse(row.form_data || '{}') : (row.form_data || {});
+    } catch {
+      formData = {};
+    }
+    try {
+      segmentFormData = typeof row.segment_form_data === 'string'
+        ? JSON.parse(row.segment_form_data || 'null')
+        : row.segment_form_data;
+    } catch {
+      segmentFormData = null;
+    }
   }
-  try {
-    segmentFormData = typeof row.segment_form_data === 'string'
-      ? JSON.parse(row.segment_form_data || 'null')
-      : row.segment_form_data;
-  } catch {
-    segmentFormData = null;
-  }
+  // 部门负责人修改过的主数据字段优先进入查询索引（项目负责人 / 技术负责人 / 总投资等可被搜索筛选）
+  if (Object.keys(overrides).length) formData = { ...formData, ...overrides };
 
   const run = db.transaction(() => {
     writeProjectSearchIndex(db, projectId, formData, segmentFormData);
@@ -258,12 +266,18 @@ function rebuildAllProjectSearchIndexes() {
     db.prepare('DELETE FROM project_search_index').run();
 
     const rows = db.prepare(`
-      SELECT m.project_id, m.form_data, m.segment_form_data
-      FROM merged_data m
-      INNER JOIN projects p ON p.id = m.project_id
+      SELECT p.id AS project_id, m.form_data, m.segment_form_data
+      FROM projects p
+      LEFT JOIN merged_data m ON m.project_id = p.id
     `).all();
+    let overridesMap = {};
+    try {
+      overridesMap = require('./projectMasterDao').getAllOverrides(db);
+    } catch (e) { overridesMap = {}; }
 
     for (const row of rows) {
+      const overrides = overridesMap[row.project_id] || {};
+      if (!row.form_data && !Object.keys(overrides).length) continue;
       let formData = {};
       let segmentFormData = null;
       try {
@@ -278,6 +292,7 @@ function rebuildAllProjectSearchIndexes() {
       } catch {
         segmentFormData = null;
       }
+      if (Object.keys(overrides).length) formData = { ...formData, ...overrides };
       writeProjectSearchIndex(db, row.project_id, formData, segmentFormData);
     }
   });

@@ -12,6 +12,9 @@ router.get('/', projectController.listProjects);
 // 创建新项目
 router.post('/', projectController.createProject);
 
+// 推荐项目简称（须在 /:id 之前）
+router.post('/suggest-short-name', requireAuth, projectController.suggestShortName);
+
 // 管理员：重建查询辅助表（须在 /:id 之前）
 router.post('/search-index/rebuild', requireAdmin, projectController.rebuildSearchIndex);
 

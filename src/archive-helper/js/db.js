@@ -21,6 +21,7 @@ function _mapProject(p) {
     ...p,
     projectId: p.id,
     projectName: p.name,
+    shortName: p.short_name || p.shortName || '',
     createdAt: p.created_at || p.createdAt,
     updatedAt: p.updated_at || p.updatedAt,
     syncedAt: p.synced_at || p.syncedAt,
@@ -92,12 +93,13 @@ window.DB = {
    * 创建新项目
    * @param {string} name - 项目名称
    * @param {string} [categoryCode='tender'] - 业务分类 code：tender | consult | cost
-   * @param {{ region?: string, procurementType?: string, projectNo?: string, isLegacy?: boolean }} [options]
+   * @param {{ region?: string, procurementType?: string, projectNo?: string, isLegacy?: boolean, shortName?: string }} [options]
    * @returns {Promise<string>} 创建的项目ID
    */
   async createProject(name, categoryCode = 'tender', options = {}) {
     const body = {
       name,
+      shortName: options.shortName || '',
       categoryCode,
       region: options.region || '',
       procurementType: options.procurementType || 'G',
@@ -261,11 +263,22 @@ window.DB = {
     const mapped = {};
     if (data.projectName !== undefined) mapped.name = data.projectName;
     if (data.name !== undefined) mapped.name = data.name;
+    if (data.shortName !== undefined) mapped.short_name = data.shortName;
+    if (data.short_name !== undefined) mapped.short_name = data.short_name;
     if (data.status !== undefined) mapped.status = data.status;
     if (data.syncedAt !== undefined) mapped.synced_at = data.syncedAt;
     if (data.synced_at !== undefined) mapped.synced_at = data.synced_at;
     const result = await Http.put(`/projects/${projectId}`, mapped);
     return _mapProject(result);
+  },
+
+  /**
+   * 推荐项目简称（不写库）
+   * @param {string} name 项目全称
+   * @returns {Promise<{ shortName: string, source: string }>}
+   */
+  async suggestShortName(name) {
+    return Http.post('/projects/suggest-short-name', { name });
   },
 
   /**
